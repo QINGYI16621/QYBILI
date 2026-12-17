@@ -10,7 +10,7 @@ import type { DownloadTaskResponse, DownloadProgress, BatchResult } from '@/type
  * 解析单个视频
  */
 export async function parseVideo(url: string): Promise<VideoData> {
-  const { data } = await api.post('/api/parse', { url })
+  const { data } = await api.post('/api/parse', { url }, { timeout: 50000 })
   return data.data
 }
 
@@ -18,7 +18,7 @@ export async function parseVideo(url: string): Promise<VideoData> {
  * 批量解析视频
  */
 export async function parseBatch(urls: string[]): Promise<BatchResult> {
-  const { data } = await api.post('/api/parse/batch', { urls })
+  const { data } = await api.post('/api/parse/batch', { urls }, { timeout: 100000 })
   return data
 }
 
@@ -26,16 +26,27 @@ export async function parseBatch(urls: string[]): Promise<BatchResult> {
  * 获取收藏夹视频列表
  */
 export async function getFavorites(id: string): Promise<VideoData[]> {
-  const { data } = await api.get('/api/bilibili/favorites', { params: { id } })
-  return data.data || data.results || []
+  const items: VideoData[] = []
+  for (let page = 1; ; page++) {
+    const { data } = await api.get('/api/bilibili/favorites/' + encodeURIComponent(id), { params: { page } })
+    const list: (VideoData & { upper?: string; plays?: number })[] = data.data.list
+    for (const video of list) {
+      if (video.bvid) items.push({
+        ...video, thumbnail: video.cover || '', author: video.upper || '', views: video.plays,
+        url: 'https://www.bilibili.com/video/' + video.bvid,
+      })
+    }
+    if (list.length < 20 || page * 20 >= data.data.total) break
+  }
+  return items
 }
 
 /**
  * 获取用户投稿视频列表
  */
 export async function getUserVideos(uid: string): Promise<VideoData[]> {
-  const { data } = await api.get('/api/bilibili/user-videos', { params: { uid } })
-  return data.data || data.results || []
+  const { data } = await api.get('/api/bilibili/user-videos', { params: { uid }, timeout: 120000 })
+  return data.videos || data.data || data.results || []
 }
 
 /**

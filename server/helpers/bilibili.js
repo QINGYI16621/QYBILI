@@ -31,8 +31,9 @@ function estimateQuality(width) {
 const ALLOWED_CDN_DOMAINS = ['bilivideo.com', 'bilivideo.cn', 'akamaized.net', 'hdslb.com', 'biliimg.com']
 function isAllowedCdnUrl(urlStr) {
   try {
-    const hostname = new URL(urlStr).hostname
-    return ALLOWED_CDN_DOMAINS.some(d => hostname.endsWith(d))
+    const { hostname, protocol, username, password } = new URL(urlStr)
+    if (username || password || !['https:', 'http:'].includes(protocol)) return false
+    return ALLOWED_CDN_DOMAINS.some(d => hostname === d || hostname.endsWith('.' + d))
   } catch { return false }
 }
 

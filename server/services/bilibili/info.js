@@ -14,37 +14,8 @@ module.exports = {
    * 获取视频信息（优化：减少超时时间提升速度）
    */
   async getVideoInfo(url, cookies = null) {
-      const finalUrl = this.sanitizeBiliUrl(await this.resolveShortUrl(url));
-      const videoId = this.extractVideoId(finalUrl);
-      if (!videoId) {
-          throw new Error('无法从链接中提取视频ID');
-      }
-
-      const params = videoId.bvid
-          ? { bvid: videoId.bvid }
-          : { aid: videoId.aid };
-
-      // 使用基础Cookie或用户Cookie
-      const cookieStr = this.getEffectiveCookie(cookies);
-      const signedParams = await this.encWbi(params, cookies);
-
-      const headers = {
-          ...this.headers,
-          'Cookie': cookieStr
-      };
-
-      const apiUrl = `https://api.bilibili.com/x/web-interface/view?${new URLSearchParams(signedParams)}`;
-
-      const response = await axios.get(apiUrl, {
-          headers,
-          timeout: 15000 // 减少到15秒提升速度
-      });
-
-      if (response.data && response.data.code === 0) {
-          return response.data.data;
-      }
-
-      throw new Error(`获取视频信息失败: ${response.data?.message || '未知错误'}`);
+      const { resolveInput, loadInfo } = require('../../helpers/videoInput');
+      return loadInfo(await resolveInput(url), cookies);
   },
 
   /**
@@ -54,18 +25,9 @@ module.exports = {
       // 使用基础Cookie或用户Cookie
       const cookieStr = this.getEffectiveCookie(cookies);
 
-      // 尝试多个API获取最高画质
       const apis = [
-          // 标准WBI API
-          {
-              url: 'https://api.bilibili.com/x/player/wbi/playurl',
-              needSign: true
-          },
-          // 旧版API（有时能获取更高画质）
-          {
-              url: 'https://api.bilibili.com/x/player/playurl',
-              needSign: false
-          }
+          { url: 'https://api.bilibili.com/x/player/playurl', needSign: false },
+          { url: 'https://api.bilibili.com/x/player/wbi/playurl', needSign: true }
       ];
 
       // 只请求一次最高画质（120），API会自动返回可用画质列表
@@ -154,7 +116,7 @@ module.exports = {
           const videoInfo = await this.getVideoInfo(finalUrl, cookies);
 
           const bvid = videoInfo.bvid;
-          const cid = videoInfo.pages?.[0]?.cid || videoInfo.cid;
+          const cid = videoInfo.cid;
 
           if (!cid) {
               throw new Error('无法获取视频 CID');

@@ -7,7 +7,7 @@ const express = require('express')
 const axios = require('axios')
 const router = express.Router()
 
-const NETEASE_API = 'https://music-api.qhouse.asia'
+const NETEASE_API = process.env.NETEASE_API?.replace(/\/$/, '') || ''
 const NETEASE_COOKIE = process.env.NETEASE_COOKIE || ''
 const musicCache = { songs: [], updatedAt: 0, dayKey: '' }
 
@@ -148,6 +148,7 @@ async function getDailyPlaylist() {
 
 // 每日歌单
 router.get('/meting', async (req, res) => {
+  if (!NETEASE_API) return res.json([])
   try {
     const songs = await getDailyPlaylist()
     res.json(songs)

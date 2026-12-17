@@ -26,7 +26,7 @@
             <p><strong>主要功能：</strong></p>
             <ul>
               <li>多链接处理（单个、批量、收藏夹、用户投稿）</li>
-              <li>多格式下载（视音完整、分离、仅音频、纯画面、封面）</li>
+              <li>多格式下载（完整视频、仅音频、封面）</li>
               <li>多画质支持（4K、1080P高帧率、1080P、720P 等）</li>
               <li>网站登录、VIP 权限检测</li>
               <li>现代化 UI（毛玻璃效果、主题切换、二次元背景）</li>
@@ -50,32 +50,33 @@
             <button class="modal-close" @click="showUsage = false">✕</button>
           </div>
           <div class="modal-body scrollable">
-            <h4>单链接去水印</h4>
+            <h4>解析单个视频</h4>
             <ol>
               <li>在搜索框输入视频链接</li>
-              <li>选择处理方式（完整 / 分离 / 封面）</li>
+              <li>选择处理方式（完整 / 仅音频 / 封面）</li>
               <li>选择画质（4K / 1080P / 720P 等）</li>
-              <li>点击"去水印下载"</li>
+              <li>点击“开始解析”，再点击结果旁的下载按钮</li>
+              <li>指定分集时可粘贴带 ?p=2 的链接，也可以展开分集列表</li>
             </ol>
 
             <h4>批量处理</h4>
             <ol>
               <li>在搜索框输入多个链接（换行分隔）</li>
               <li>系统自动识别并批量处理</li>
-              <li>点击"全部下载"或单独下载</li>
+              <li>每批最多解析 50 个链接。可以单独下载，也可以点击“下载本页”</li>
             </ol>
 
             <h4>收藏夹处理</h4>
             <ol>
-              <li>输入收藏夹链接或 ID</li>
-              <li>系统自动处理收藏夹内所有视频</li>
+              <li>登录后输入收藏夹链接或 ml 开头的收藏夹编号</li>
+              <li>每页显示 20 条，无法读取的失效视频会被跳过</li>
             </ol>
 
             <h4>登录建议</h4>
             <p class="tip">
               💡 建议登录B站账号后使用！<br>
               • 登录后可获取更高画质（1080P+、4K）<br>
-              • 大会员用户可下载会员专属画质<br>
+              • 实际可用画质取决于视频和账号权限<br>
               • 登录后系统会自动检测您的权限
             </p>
           </div>
@@ -98,7 +99,7 @@
             <p>感谢您的使用！如果您有任何建议或反馈，欢迎联系我们。</p>
             <h4>联系方式</h4>
             <p><strong>GitHub Issues：</strong></p>
-            <p><a href="https://github.com/YiQing-House/bilibili-parser/issues" target="_blank" rel="noopener" style="color: #00a1d6;">https://github.com/YiQing-House/bilibili-parser/issues</a></p>
+            <p><a href="https://github.com/QINGYI16621/QYBILI/issues" target="_blank" rel="noopener" style="color: #00a1d6;">https://github.com/QINGYI16621/QYBILI/issues</a></p>
             <p class="tip">其他联系方式将在后续更新中添加...</p>
             <p>我们会认真对待每一条反馈，感谢您的支持！</p>
           </div>
@@ -178,9 +179,10 @@ const showFeedback = ref(false)
     opacity: 0.6;
   }
 
-  // 移动端：增加底部间距，避免与搜索框/侧边按钮重叠
+  // 移动端页脚与底部抽屉共用安全区边距
   @media (max-width: 767px) {
-    padding-bottom: calc(var(--spacing-lg) + 20px);
+    padding-bottom: calc(4px + env(safe-area-inset-bottom));
+    .footer__divider { display: none; }
   }
 }
 </style>

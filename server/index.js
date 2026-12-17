@@ -12,7 +12,7 @@ require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
-const rateLimit = require('express-rate-limit')
+const { rateLimit } = require('express-rate-limit')
 const path = require('path')
 const SessionStore = require('./sessionStore')
 
@@ -20,7 +20,8 @@ const SessionStore = require('./sessionStore')
 const bilibiliService = require('./services/bilibiliService')
 
 const app = express()
-const PORT = process.env.PORT || 7621
+const PORT = Number(process.env.PORT || 7621)
+const HOST = process.env.HOST || '127.0.0.1'
 
 // ==================== 共享实例 ====================
 
@@ -40,21 +41,21 @@ const { registerChatAPI, registerVideoAnalysis } = require('./chat')
 
 // ==================== 中间件 ====================
 
-// [关键] Nginx 反代必须信任代理，否则 express-rate-limit 会因
-// X-Forwarded-For 头抛 ERR_ERL_UNEXPECTED_X_FORWARDED_FOR 拒绝请求
-app.set('trust proxy', 1)
+// 仅在部署到单层可信反向代理后启用。
+app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false)
 
 // [安全] CORS 白名单
 const CORS_WHITELIST = [
   'http://localhost:7622',
-  'http://localhost:7621',
+  'http://localhost:' + PORT,
+  'http://127.0.0.1:' + PORT,
   'http://127.0.0.1:7622',
   process.env.CORS_ORIGIN,
 ].filter(Boolean)
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || CORS_WHITELIST.includes(origin)) return cb(null, true)
-    cb(new Error('CORS 被拒绝'))
+    cb(Object.assign(new Error('来源未获允许'), { status: 403 }))
   },
   credentials: true,
 }))
@@ -62,13 +63,18 @@ app.use(cookieParser())
 app.use(express.json())
 
 // [安全] 速率限制
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: { success: false, error: '请求过于频繁，请稍后再试' } })
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 140,
+  skip: req => req.method === 'GET' && /^\/(download-progress\/[^/]+|bilibili\/qrcode\/check|proxy\/image|health)$/.test(req.path),
+  message: { success: false, error: '请求过于频繁，请稍后再试' } })
 const parseLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, message: { success: false, error: '解析请求过于频繁' } })
-const downloadLimiter = rateLimit({ windowMs: 60 * 1000, max: 10, message: { success: false, error: '下载请求过于频繁' } })
+const downloadLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, message: { success: false, error: '下载请求过于频繁' } })
 const adminLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: { success: false, error: '管理接口请求过于频繁' } })
 app.use('/api/', apiLimiter)
+app.use(['/api/proxy/image', '/api/bilibili/qrcode/check', '/api/download-progress'], rateLimit({
+  windowMs: 60000, limit: 300, message: { success: false, error: '请求过于频繁，请稍后重试' }
+}))
 app.use('/api/parse', parseLimiter)
-app.use('/api/download', downloadLimiter)
+app.use(['/api/download', '/api/bilibili/download', '/api/bilibili/download-task', '/api/ytdlp/download'], downloadLimiter)
 app.use('/api/admin', adminLimiter)
 
 // FFmpeg.wasm COOP/COEP 头
@@ -79,6 +85,9 @@ app.use((req, res, next) => {
 })
 
 // 访问日志
+app.use('/vendor/live2d', express.static(path.dirname(require.resolve('live2d-widgets/dist/waifu-tips.js')), { index: false }))
+app.use('/vendor/player', express.static(path.dirname(require.resolve('aplayer/dist/APlayer.min.js')), { index: false }))
+app.use('/vendor', (req, res) => res.sendStatus(404))
 app.use(accessLogger(loginSessions))
 
 // ==================== 路由注册 ====================
@@ -131,7 +140,7 @@ app.use('/api', musicRoutes)
 
 // 健康检查
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() })
+  res.json({ status: 'ok', service: 'qybili', timestamp: new Date().toISOString() })
 })
 
 // 看板娘聊天
@@ -145,23 +154,29 @@ app.use('/api/live2d', live2dRoutes)
 // ==================== 生产模式：托管前端构建产物 ====================
 const fs = require('fs')
 const distPath = path.join(__dirname, '..', 'dist')
+app.use(['/api', '/admin'], (req, res) => res.status(404).json({ success: false, error: '接口不存在' }))
 if (fs.existsSync(distPath)) {
   console.log('[PROD] 检测到 dist/ 目录，启用静态文件托管')
   app.use(express.static(distPath))
   // SPA 回退：所有非 API 路由返回 index.html
   app.get('/{*splat}', (req, res) => {
-    if (!req.path.startsWith('/api') && !req.path.startsWith('/admin')) {
-      res.sendFile(path.join(distPath, 'index.html'))
-    }
+    res.sendFile(path.join(distPath, 'index.html'))
   })
 }
 
-// ==================== 启动 ====================
-app.listen(PORT, () => {
-  console.log(`\n🚀 后端服务已启动: http://localhost:${PORT}`)
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error)
+  const status = [400, 403, 413].includes(error.status) ? error.status : 500
+  const messages = { 400: '请求格式错误', 403: '来源未获允许', 413: '请求内容过大', 500: '服务内部错误' }
+  res.status(status).json({ success: false, error: messages[status] })
+})
+
+module.exports = app
+if (require.main === module) app.listen(PORT, HOST, () => {
+  console.log(`\n🚀 后端服务已启动: http://${HOST}:${PORT}`)
   console.log(`📡 API 端点: /api/bilibili/qrcode, /api/parse`)
   if (fs.existsSync(distPath)) {
-    console.log(`🌐 前端: http://localhost:${PORT} (生产模式)`)
+    console.log(`🌐 前端: http://${HOST}:${PORT} (生产模式)`)
   }
   console.log()
 })

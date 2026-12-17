@@ -13,13 +13,18 @@ module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo 
   router.get('/proxy/image', async (req, res) => {
     try {
       const { url } = req.query
-      if (!url) return res.status(400).send('Missing url parameter')
-      const response = await axios({ method: 'GET', url, responseType: 'stream', timeout: 10000,
+      if (!isAllowedCdnUrl(url)) return res.status(400).send('图片地址不受支持')
+      const response = await axios({ method: 'GET', url, responseType: 'stream', timeout: 10000, maxRedirects: 0,
         headers: { ...BILIBILI_HEADERS, 'Accept': 'image/*,*/*' }
       })
-      res.setHeader('Content-Type', response.headers['content-type'] || 'image/jpeg')
+      if (!/^image\/(jpeg|png|gif|webp|avif|bmp)(;|$)/i.test(response.headers['content-type'] || '')) {
+        response.data.destroy()
+        return res.status(415).send('图片格式不受支持')
+      }
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Content-Type', response.headers['content-type'])
       res.setHeader('Cache-Control', 'public, max-age=86400')
-      response.data.pipe(res)
+      response.data.on('error', () => res.destroy()).pipe(res)
     } catch (error) {
       res.status(500).send('Failed to load image')
     }
@@ -37,7 +42,7 @@ module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo 
         }
       } catch { return res.status(400).send('URL 格式错误') }
       const response = await axios.get(url, {
-        responseType: 'arraybuffer', timeout: 10000, headers: BILIBILI_HEADERS,
+        responseType: 'arraybuffer', timeout: 10000, maxRedirects: 0, maxContentLength: 10 * 1024 * 1024, headers: BILIBILI_HEADERS,
       })
       res.set('Content-Type', response.headers['content-type'] || 'image/jpeg')
       res.set('Cache-Control', 'public, max-age=86400')
@@ -54,7 +59,7 @@ module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo 
       const { url, filename } = req.query
       if (!url) return res.status(400).json({ success: false, error: '请提供视频 CDN 链接' })
 
-      const isCdnUrl = url.includes('bilivideo.') || url.includes('akamaized.net') || url.includes('hdslb.com')
+      const isCdnUrl = isAllowedCdnUrl(url)
       if (isCdnUrl) {
         if (filename) res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`)
         return res.redirect(302, url)
@@ -110,13 +115,13 @@ module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo 
         return res.status(403).json({ success: false, error: '不允许代理此域名的资源' })
       }
       const videoFilename = filename || `video_${Date.now()}.mp4`
-      const response = await axios({ method: 'GET', url, responseType: 'stream', timeout: 300000, maxRedirects: 5,
+      const response = await axios({ method: 'GET', url, responseType: 'stream', timeout: 300000, maxRedirects: 0,
         headers: { ...BILIBILI_HEADERS, 'Accept': '*/*', 'Origin': 'https://www.bilibili.com' }
       })
       res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(videoFilename)}"`)
       res.setHeader('Content-Type', response.headers['content-type'] || 'video/mp4')
       if (response.headers['content-length']) res.setHeader('Content-Length', response.headers['content-length'])
-      response.data.pipe(res)
+      response.data.on('error', () => res.destroy()).pipe(res)
     } catch (error) {
       if (!res.headersSent) res.status(500).json({ success: false, error: error.message })
     }

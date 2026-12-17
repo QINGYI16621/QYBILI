@@ -5,138 +5,16 @@
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
-const { spawn } = require('child_process');
 
 module.exports = {
   /**
    * 下载音频（分离音频流）
    */
   async downloadAudio(url, qn = 80, cookies = null, res) {
-      try {
-          console.log('开始下载 B站音频:', { url, qn, hasLogin: !!cookies });
-
-          // 获取视频信息
-          const videoInfo = await this.getVideoInfo(url, cookies);
-          const bvid = videoInfo.bvid;
-          const cid = videoInfo.pages?.[0]?.cid || videoInfo.cid;
-
-          if (!cid) {
-              throw new Error('无法获取视频 CID');
-          }
-
-          // 获取播放地址
-          const playData = await this.getPlayUrl(bvid, cid, qn, cookies);
-
-          if (!playData || !playData.dash) {
-              throw new Error('无法获取音频流信息');
-          }
-
-          const { audio: audios } = playData.dash;
-
-          if (!audios || audios.length === 0) {
-              throw new Error('无法获取音频流');
-          }
-
-          // 选择最佳音频
-          const bestAudio = audios[0];
-          const audioUrl = bestAudio.baseUrl || bestAudio.base_url;
-
-          // 生成文件名
-          const safeTitle = (videoInfo.title || 'audio').replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
-          const audioFile = path.join(this.downloadDir, `${Date.now()}_audio.m4s`);
-          const outputFile = path.join(this.downloadDir, `${safeTitle}.mp3`);
-
-          // 下载音频流
-          console.log('下载音频流...');
-          await this.downloadFile(audioUrl, audioFile);
-
-          // 检查 ffmpeg 并转换为 MP3
-          const hasFfmpeg = await this.checkFfmpeg();
-          if (hasFfmpeg) {
-              console.log('转换音频为 MP3...');
-              await this.convertToMp3(audioFile, outputFile);
-
-              // 清理临时文件
-              try {
-                  fs.unlinkSync(audioFile);
-              } catch (e) { }
-
-              // 发送转换后的文件
-              const stats = fs.statSync(outputFile);
-              res.setHeader('Content-Type', 'audio/mpeg');
-              res.setHeader('Content-Length', stats.size);
-              res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeTitle)}.mp3"`);
-
-              const fileStream = fs.createReadStream(outputFile);
-              fileStream.pipe(res);
-
-              fileStream.on('end', () => {
-                  setTimeout(() => {
-                      try { fs.unlinkSync(outputFile); } catch (e) { }
-                  }, 5000);
-              });
-          } else {
-              // 如果没有 ffmpeg，直接发送 m4s 文件
-              const stats = fs.statSync(audioFile);
-              res.setHeader('Content-Type', 'audio/mp4');
-              res.setHeader('Content-Length', stats.size);
-              res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeTitle)}.m4s"`);
-
-              const fileStream = fs.createReadStream(audioFile);
-              fileStream.pipe(res);
-
-              fileStream.on('end', () => {
-                  setTimeout(() => {
-                      try { fs.unlinkSync(audioFile); } catch (e) { }
-                  }, 5000);
-              });
-          }
-
-      } catch (error) {
-          console.error('B站音频下载失败:', error);
-          throw error;
-      }
+      return this.downloadWithQuality(url, qn, cookies, res, 'mp3');
   },
 
-  /**
-   * 使用 ffmpeg 转换音频为 MP3
-   */
-  async convertToMp3(inputPath, outputPath) {
-      return new Promise((resolve, reject) => {
-          const args = [
-              '-i', inputPath,
-              '-acodec', 'libmp3lame',
-              '-ab', '192k',
-              '-y',
-              outputPath
-          ];
-
-          const ffmpeg = spawn('ffmpeg', args, {
-              stdio: ['ignore', 'pipe', 'pipe']
-          });
-
-          let stderr = '';
-          ffmpeg.stderr.on('data', (data) => {
-              stderr += data.toString();
-          });
-
-          ffmpeg.on('close', (code) => {
-              if (code === 0) {
-                  resolve(outputPath);
-              } else {
-                  reject(new Error(`ffmpeg 转换失败: ${stderr}`));
-              }
-          });
-
-          ffmpeg.on('error', (error) => {
-              reject(new Error(`启动 ffmpeg 失败: ${error.message}`));
-          });
-      });
-  },
-
-  /**
-   * 下载封面
-   */
+  /** 下载视频封面 */
   async downloadCover(url, res) {
       try {
           console.log('开始下载 B站封面:', { url });
@@ -174,7 +52,7 @@ module.exports = {
           res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeTitle)}.jpg"`);
 
           // 流式传输
-          response.data.pipe(res);
+          await require('node:stream/promises').pipeline(response.data, res);
 
       } catch (error) {
           console.error('B站封面下载失败:', error);
@@ -192,7 +70,7 @@ module.exports = {
           // 获取视频信息
           const videoInfo = await this.getVideoInfo(url, cookies);
           const bvid = videoInfo.bvid;
-          const cid = videoInfo.pages?.[0]?.cid || videoInfo.cid;
+          const cid = videoInfo.cid;
 
           if (!cid) {
               throw new Error('无法获取视频 CID');
@@ -219,7 +97,7 @@ module.exports = {
           const videoUrl = selectedVideo.baseUrl || selectedVideo.base_url;
 
           // 生成文件名
-          const timestamp = Date.now();
+          const timestamp = require('node:crypto').randomUUID();
           const safeTitle = (videoInfo.title || 'video').replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
           const videoFile = path.join(this.downloadDir, `${timestamp}_video.m4s`);
 
@@ -253,32 +131,27 @@ module.exports = {
    */
   async getDirectLinks(url, qn = 80, cookies = null) {
       try {
-          const videoInfo = await this.getVideoInfo(url, cookies);
-          const bvid = videoInfo.bvid;
-          const cid = videoInfo.pages?.[0]?.cid || videoInfo.cid;
-
-          if (!cid) {
-              throw new Error('无法获取视频 CID');
+          const link = await require('../../helpers/videoInput').resolveInput(url);
+          let videoInfo, playData;
+          if (link.startsWith('https://')) {
+              videoInfo = await this.getVideoInfo(link, cookies);
+              playData = await this.getPlayUrl(videoInfo.bvid, videoInfo.cid, qn, cookies);
+          } else {
+              const bangumi = require('../bangumiService');
+              const id = bangumi.extractBangumiId(link);
+              const season = await bangumi.getSeasonInfo(id, cookies);
+              const ep = id.type === 'ep' ? season.episodes.find(e => e.epId === id.id) : season.episodes[0];
+              if (!ep) throw new Error('没有找到指定剧集');
+              videoInfo = { title: ep.title || season.title, pic: ep.cover || season.cover };
+              playData = await bangumi.getPlayUrl(ep.epId, ep.cid, qn, cookies);
           }
-
-          const playData = await this.getPlayUrl(bvid, cid, qn, cookies);
-
-          if (!playData || !playData.dash) {
-              throw new Error('无法获取视频流信息');
-          }
-
-          const { video: videos, audio: audios } = playData.dash;
-
-          // 选择对应画质的视频流
-          let selectedVideo = videos.find(v => v.id === qn);
-          if (!selectedVideo) {
-              selectedVideo = videos.reduce((prev, curr) => {
-                  return Math.abs(curr.id - qn) < Math.abs(prev.id - qn) ? curr : prev;
-              });
-          }
-
-          const selectedAudio = audios && audios.length > 0 ? audios[0] : null;
-
+          const videos = (playData?.dash?.video || []).filter(v => v.baseUrl || v.base_url);
+          const audios = (playData?.dash?.audio || []).filter(a => a.baseUrl || a.base_url);
+          if (!videos.length) throw new Error('当前账号未取得可用的视频流');
+          // 优先不高于所选画质的清晰度，同档优先 AVC，确保浏览器兼容性。
+          videos.sort((a, b) => b.id - a.id || Number(b.codecid === 7) - Number(a.codecid === 7));
+          const selectedVideo = videos.find(v => v.id <= qn) || videos[videos.length - 1];
+          const selectedAudio = audios.sort((a, b) => b.bandwidth - a.bandwidth)[0];
           const videoUrl = selectedVideo.baseUrl || selectedVideo.base_url;
           const audioUrl = selectedAudio ? (selectedAudio.baseUrl || selectedAudio.base_url) : null;
 
@@ -286,7 +159,10 @@ module.exports = {
 
           return {
               title: safeTitle,
+              author: videoInfo.owner?.name,
               videoUrl: videoUrl,
+              videoBackups: selectedVideo.backupUrl || selectedVideo.backup_url || [],
+              audioBackups: selectedAudio?.backupUrl || selectedAudio?.backup_url || [],
               audioUrl: audioUrl,
               quality: this.getQualityName(selectedVideo.id),
               qn: selectedVideo.id,

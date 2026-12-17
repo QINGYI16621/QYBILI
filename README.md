@@ -1,4 +1,4 @@
-# 🎬 B站视频去水印助手
+# QYBILI · B站视频解析助手
 
 > 基于 Vue 3 + TypeScript + Express 的全栈视频解析下载工具
 
@@ -22,21 +22,17 @@
 | 📱 响应式布局 | PC / 平板 / 手机三档自适应 |
 | 🎨 毛玻璃 UI | Glassmorphism 设计 + 暗色主题 |
 
-## 🖼️ 预览
+## 输入示例
 
-<details>
-<summary>桌面端截图</summary>
+| 输入 | 用途 |
+|---|---|
+| `BV17x411w7KC` 或 `av170001` | 查看视频和分集列表 |
+| `av170001?p=2` | 直接选择第 2 集 |
+| 一行一个链接或编号 | 每次最多 50 条。失败的链接会单独显示，每页最多下载 20 个视频 |
+| `ml` 加收藏夹编号 | 登录后读取收藏夹内容 |
+| `UID:` 加用户编号 | 查看最近 200 条投稿，受上游接口限制 |
 
-![Desktop](test_screenshots/desktop_1280.png)
-
-</details>
-
-<details>
-<summary>移动端截图</summary>
-
-![Mobile](test_screenshots/mobile_375.png)
-
-</details>
+按 Enter 解析，按 Shift + Enter 换行。粘贴会自动解析。点击结果行的下载按钮会按所选格式处理。下载完成后，可在下载管理中重新保存，临时文件保留 30 分钟。批量保存时浏览器可能提示是否允许多个文件下载。
 
 ## 🏗️ 技术栈
 
@@ -50,49 +46,38 @@
 
 ## 🚀 快速开始
 
-### 本地开发
+使用 Node.js 22.13 或更新版本，推荐 24。安装 FFmpeg 并将它加入 PATH，常规 B 站解析和下载无需 yt-dlp。可选的 yt-dlp 为公开投稿列表提供备用读取方式。
 
 ```bash
-# 克隆项目
-git clone https://github.com/YiQing-House/bilibili-parser-refactor.git
-cd bilibili-parser-refactor
-
-# 安装依赖
-npm install
-
-# 复制环境变量
-cp .env.example .env
-# 编辑 .env 填写配置
-
-# 启动开发模式（前端 + 后端同时运行）
-# 终端 1：前端
-npm run dev
-
-# 终端 2：后端
-npm run server
+git clone --branch fix/restore-parser-20261218 https://github.com/QINGYI16621/QYBILI.git
+cd QYBILI
+npm ci
+npm run build:check
+npm test
+npm start
 ```
 
-### 生产构建
+浏览器打开 [http://127.0.0.1:7621/](http://127.0.0.1:7621/)。也可以在 Windows 构建后双击 `Start-QYBILI.cmd`。本机启动器只监听回环地址，B 站请求在该进程内直连。使用自定义代理或监听配置时请用 `npm start`。
 
-```bash
-npm run build    # 构建前端
-npm run prod     # 构建 + 启动后端（一键生产模式）
-```
+开发时分别运行 `npm run server` 和 `npm run dev`，前端使用 7622 端口。测试使用本地模拟响应和合成媒体，不需要账号。未安装 FFmpeg 时媒体集成测试会标记为跳过。
 
 ## 📦 宝塔面板部署
 
-详见 👉 [deploy/BT_DEPLOY.md](deploy/BT_DEPLOY.md)
+原有[部署说明](deploy/BT_DEPLOY.md)面向旧版。使用单层反向代理时，先设置实际的 HTTPS 来源和可信代理选项，再检查健康接口 `/api/health`。登录会话保存在 `server/sessions.json`，请勿共享运行中的目录、日志或 `.env`。
 
 ## ⚙️ 环境变量
 
 | 变量 | 必填 | 说明 |
 |------|------|------|
 | `PORT` | 否 | 服务端口，默认 7621 |
-| `ADMIN_PWD` | 是 | 管理面板密码 |
-| `CORS_ORIGIN` | 是 | 前端域名（如 `https://dl.example.com`） |
+| `HOST` | 否 | 默认 127.0.0.1 |
+| `TRUST_PROXY` | 否 | 直接提供服务时为 0，仅在可信单层代理后设为 1 |
+| `ADMIN_PWD` | 否 | 设置后才能管理通告和统计 |
+| `CORS_ORIGIN` | 否 | 前端域名（如 `https://dl.example.com`） |
 | `GLM_API_KEY` | 否 | 智谱 AI Key（看板娘聊天用） |
 | `GLM_MODEL` | 否 | AI 模型，默认 `glm-4.5-air` |
-| `NETEASE_COOKIE` | 否 | 网易云 Cookie（音乐播放器用） |
+| `NETEASE_API` | 否 | 自己信任的歌单服务地址，留空时不请求歌单 |
+| `NETEASE_COOKIE` | 否 | 仅在配置的歌单服务中使用 |
 
 ## 📁 项目结构
 
@@ -109,7 +94,8 @@ npm run prod     # 构建 + 启动后端（一键生产模式）
 │   ├── routes/             # 路由模块
 │   ├── services/bilibili/  # B站解析核心
 │   ├── helpers/            # 辅助工具
-│   └── middleware/         # 中间件
+│   └── shared/             # 下载进度追踪
+├── tests/                  # 前端状态、接口和媒体测试
 ├── deploy/                 # 部署配置
 │   ├── BT_DEPLOY.md        # 宝塔部署指南
 │   ├── nginx.conf          # Nginx 配置模板
@@ -125,4 +111,4 @@ npm run prod     # 构建 + 启动后端（一键生产模式）
 ## 🔗 相关链接
 
 - 🏠 **原项目**：[YiQing-House/bilibili-parser](https://github.com/YiQing-House/bilibili-parser)
-- 🐛 **Issues**：[提交反馈](https://github.com/YiQing-House/bilibili-parser-refactor/issues)
+- 🐛 **Issues**：[提交反馈](https://github.com/QINGYI16621/QYBILI/issues)

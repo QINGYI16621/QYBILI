@@ -20,6 +20,7 @@ interface Particle {
 }
 
 export function initCursorTrail() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce), (pointer: coarse)').matches) return
   const canvas = document.createElement('canvas')
   canvas.id = 'cursor-trail'
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:90;pointer-events:none;'
@@ -37,25 +38,27 @@ export function initCursorTrail() {
   resize()
   window.addEventListener('resize', resize)
 
-  document.addEventListener('mousemove', (e) => {
+  const move = (e: MouseEvent) => {
     mouseX = e.clientX
     mouseY = e.clientY
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       spawn(mouseX, mouseY)
     }
-  })
+  }
 
   // 点击时爆发更多粒子
-  document.addEventListener('click', (e) => {
+  const click = (e: MouseEvent) => {
     for (let i = 0; i < 12; i++) {
       spawn(e.clientX, e.clientY, true)
     }
-  })
+  }
 
   function spawn(x: number, y: number, burst = false) {
     const angle = Math.random() * Math.PI * 2
     const speed = burst ? Math.random() * 3 + 1 : Math.random() * 1.5 + 0.3
     const life = burst ? 40 + Math.random() * 30 : 20 + Math.random() * 20
+    if (!animId) animId = requestAnimationFrame(animate)
+    if (particles.length >= 150) particles.shift()
     particles.push({
       x: x + (Math.random() - 0.5) * 6,
       y: y + (Math.random() - 0.5) * 6,
@@ -82,7 +85,7 @@ export function initCursorTrail() {
   }
 
   function animate() {
-    animId = requestAnimationFrame(animate)
+    animId = 0
     ctx.clearRect(0, 0, canvas.width, canvas.height)
 
     for (let i = particles.length - 1; i >= 0; i--) {
@@ -90,7 +93,10 @@ export function initCursorTrail() {
       p.x += p.vx
       p.y += p.vy
       p.vy += 0.02 // 微弱重力
-      p.life--
+      if (--p.life <= 0) {
+        particles.splice(i, 1)
+        continue
+      }
       p.alpha = p.life / p.maxLife
 
       ctx.save()
@@ -108,18 +114,19 @@ export function initCursorTrail() {
         ctx.fill()
       }
       ctx.restore()
-
-      if (p.life <= 0) {
-        particles.splice(i, 1)
-      }
     }
+    if (particles.length) animId = requestAnimationFrame(animate)
   }
 
-  animate()
+  document.addEventListener('mousemove', move, { passive: true })
+  document.addEventListener('click', click)
 
   // 返回清理函数
   return () => {
     cancelAnimationFrame(animId)
+    window.removeEventListener('resize', resize)
+    document.removeEventListener('mousemove', move)
+    document.removeEventListener('click', click)
     canvas.remove()
   }
 }

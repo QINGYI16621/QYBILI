@@ -9,7 +9,7 @@
 
     <!-- 信息 -->
     <div class="rr__info">
-      <div class="rr__title">{{ data.title }}</div>
+      <div class="rr__title" :title="data.title">{{ data.title }}</div>
       <div class="rr__meta">
         <span v-if="data.author"><i class="fas fa-user"></i> {{ data.author }}</span>
         <span v-if="data.bvid"><i class="fas fa-hashtag"></i> {{ data.bvid }}</span>
@@ -68,25 +68,25 @@ import type { VideoData } from '@/types/video'
 import { QUALITY_MAP } from '@/types/video'
 import { useAppStore } from '@/stores/app'
 import { useDownloadStore } from '@/stores/download'
-import { useVideoStore } from '@/stores/video'
-import { buildStreamUrl, buildDownloadUrl } from '@/services/bilibili'
+import { buildDownloadUrl } from '@/services/bilibili'
 
 const props = defineProps<{ data: VideoData }>()
 const emit = defineEmits<{ (e: 'toast', msg: string, type: string): void }>()
 const appStore = useAppStore()
 const downloadStore = useDownloadStore()
-const videoStore = useVideoStore()
+const outputFormat = computed(() => appStore.format === 'audio' ? appStore.audioFormat : appStore.videoFormat)
 
 const coverSrc = computed(() => {
   const pic = props.data.cover || props.data.thumbnail
   if (!pic) return ''
-  if (pic.startsWith('//')) return `https:${pic}`
-  return pic
+  const url = pic.startsWith('//') ? 'https:' + pic : pic.replace(/^http:/, 'https:')
+  return '/api/proxy/image?url=' + encodeURIComponent(url)
 })
 
 const biliUrl = computed(() => {
+  if (props.data.url) return props.data.url
   if (props.data.bvid) return `https://www.bilibili.com/video/${props.data.bvid}`
-  return videoStore.inputUrl || '#'
+  return ''
 })
 
 const durationText = computed(() => {
@@ -121,26 +121,22 @@ function fmt(n: number) {
 function sanitize(s: string) { return s.replace(/[<>:"/\\|?*]/g, '_') }
 
 function handleDownload() {
-  const url = videoStore.inputUrl.trim()
+  const url = biliUrl.value
   if (!url) return
   const title = sanitize(props.data.title || 'video')
   const qn = appStore.quality
-  const maxQ = props.data.maxQuality || 80
-  const actualQn = qn > maxQ ? maxQ : qn
-  const qName = QUALITY_MAP[actualQn] || String(actualQn)
-  const fname = `${qName}_${title}.mp4`
+  const actualQn = Math.min(qn, props.data.maxQuality || qn)
+  const fname = title + '.' + outputFormat.value
   const fmt = appStore.format
 
   if (fmt === 'cover') { downloadCover(); return }
-  if (fmt === 'video+audio-separate') {
-    emit('toast', '开始下载视频和音频...', 'success')
-    downloadStore.directDownload(buildStreamUrl(url, 'video', actualQn), `${qName}_${title}_video.m4s`)
-    setTimeout(() => downloadStore.directDownload(buildStreamUrl(url, 'audio', actualQn), `${qName}_${title}_audio.m4a`), 800)
-    return
-  }
-
-  downloadStore.createTask(url, fname, actualQn, appStore.videoFormat)
-    .then(() => { emit('toast', '下载任务已创建', 'success'); downloadStore.panelOpen = true })
+  downloadStore.createTask(url, fname, actualQn, outputFormat.value)
+    .then(id => {
+      downloadStore.panelOpen = true
+      const task = downloadStore.tasks[id]
+      if (task?.status === 'error') emit('toast', task.stage, 'error')
+      else if (task && task.status !== 'cancelled') emit('toast', '下载任务已创建', 'success')
+    })
     .catch((e: Error) => emit('toast', `下载失败: ${e.message}`, 'error'))
 }
 
@@ -159,7 +155,8 @@ function downloadCover() {
 function copyDirectLink() {
   const url = props.data.url || (props.data.bvid ? `https://www.bilibili.com/video/${props.data.bvid}` : '')
   if (!url) { emit('toast', '无可用链接', 'error'); return }
-  const directUrl = buildDownloadUrl(url, appStore.quality, appStore.videoFormat)
+  const directUrl = appStore.format === 'cover' ? window.location.origin + '/api/video/cover?url=' +
+    encodeURIComponent(props.data.cover || props.data.thumbnail) : buildDownloadUrl(url, appStore.quality, outputFormat.value)
   navigator.clipboard.writeText(directUrl).then(() => {
     emit('toast', '直链已复制到剪贴板', 'success')
   }).catch(() => {
@@ -196,31 +193,26 @@ function fmtDur(d: number) {
 }
 
 function handleDownloadPage(p: { page: number; part: string; cid: number }) {
+  if (appStore.format === 'cover') return downloadCover()
   const url = `https://www.bilibili.com/video/${props.data.bvid}?p=${p.page}`
-  const title = sanitize(`${props.data.title}_P${p.page}_${p.part}`)
+  const title = sanitize('P' + p.page + '_' + p.part)
   const qn = appStore.quality
-  const maxQ = props.data.maxQuality || 80
-  const actualQn = qn > maxQ ? maxQ : qn
-  const qName = QUALITY_MAP[actualQn] || String(actualQn)
-  const fname = `${qName}_${title}.mp4`
-  downloadStore.createTask(url, fname, actualQn, appStore.videoFormat)
+  const fname = title + '.' + outputFormat.value
+  downloadStore.createTask(url, fname, qn, outputFormat.value)
     .then(() => { emit('toast', `P${p.page} 下载任务已创建`, 'success'); downloadStore.panelOpen = true })
     .catch((e: Error) => emit('toast', `P${p.page} 下载失败: ${e.message}`, 'error'))
 }
 
 function handleDownloadAllPages() {
+  if (appStore.format === 'cover') return downloadCover()
   const pages = props.data.pages
   if (!pages || pages.length === 0) return
   const qn = appStore.quality
-  const maxQ = props.data.maxQuality || 80
-  const actualQn = qn > maxQ ? maxQ : qn
-  const qName = QUALITY_MAP[actualQn] || String(actualQn)
-
   for (const p of pages) {
     const url = `https://www.bilibili.com/video/${props.data.bvid}?p=${p.page}`
-    const title = sanitize(`${props.data.title}_P${p.page}_${p.part}`)
-    const fname = `${qName}_${title}.mp4`
-    downloadStore.createTask(url, fname, actualQn, appStore.videoFormat).catch(() => {})
+    const title = sanitize('P' + p.page + '_' + p.part)
+    const fname = title + '.' + outputFormat.value
+    downloadStore.createTask(url, fname, qn, outputFormat.value).catch((e: Error) => emit('toast', e.message, 'error'))
   }
   emit('toast', `已创建 ${pages.length} 个分P下载任务`, 'success')
   downloadStore.panelOpen = true
@@ -248,6 +240,8 @@ function handleDownloadAllPages() {
     position: relative;
     flex-shrink: 0;
     width: 96px;
+    aspect-ratio: 16/9;
+    background: #253347;
     border-radius: 6px;
     overflow: hidden;
     display: block;
@@ -300,7 +294,9 @@ function handleDownloadAllPages() {
 
   &__meta {
     display: flex;
-    gap: 10px;
+    gap: 3px 10px;
+    flex-wrap: wrap;
+    overflow: hidden;
     color: #A2A7B0;
     font-size: 0.68rem;
     margin-bottom: 2px;
@@ -462,4 +458,11 @@ function handleDownloadAllPages() {
   }
 }
 
+@include mobile {
+  .rr { gap: 9px; padding: 9px; }
+  .rr__stats span:nth-child(n+4) { display: none; }
+  .rr__meta span:last-child { display: none; }
+  .rr__actions { width: 100%; justify-content: space-between; }
+  .rr__cover { width: 82px; }
+}
 </style>

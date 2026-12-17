@@ -12,7 +12,7 @@
 
 <script setup lang="ts">
 import { ref, watch, onUnmounted } from 'vue'
-import type { BubbleMsg } from '@/composables/useMascot'
+interface BubbleMsg { text: string; type?: string }
 
 const props = defineProps<{ currentBubble: BubbleMsg | null }>()
 

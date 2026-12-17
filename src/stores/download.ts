@@ -3,6 +3,7 @@
 // ============================================================
 
 import { defineStore } from 'pinia'
+import { useAppStore } from './app'
 import * as bilibiliApi from '@/services/bilibili'
 import type { DownloadProgress } from '@/types/api'
 
@@ -99,24 +100,25 @@ export const useDownloadStore = defineStore('download', {
 
       task.status = 'starting'
       task.stage = '提交任务中...'
-      this.tasks[taskId] = { ...task }
-
       try {
         const res = await bilibiliApi.createDownloadTask({
           url: videoUrl,
+          nameFormat: useAppStore().filenameFormat,
           qn,
           format,
         })
 
+        if (this.tasks[taskId]?.status !== 'starting') {
+          await bilibiliApi.cancelDownload(res.taskId).catch(() => {})
+          return
+        }
         task.backendTaskId = res.taskId
         task.stage = '任务已创建...'
-        this.tasks[taskId] = { ...task }
-
         this.startPolling(taskId, res.taskId)
       } catch (e: unknown) {
+        if (this.tasks[taskId]?.status !== 'starting') return
         task.status = 'error'
         task.stage = e instanceof Error ? e.message : '创建失败'
-        this.tasks[taskId] = { ...task }
         this._processQueue()
       }
     },
@@ -133,89 +135,65 @@ export const useDownloadStore = defineStore('download', {
 
     /** 轮询后端下载进度 */
     startPolling(frontendId: string, backendId: string) {
+      const startedAt = Date.now()
+      let busy = false
+      let failures = 0
       const timer = setInterval(async () => {
+        if (busy) return
+        const current = () => this.tasks[frontendId]?.pollingTimer === timer
+        if (!current()) { clearInterval(timer); return }
+        busy = true
         const task = this.tasks[frontendId]
-        if (!task) {
-          clearInterval(timer)
-          return
-        }
-
         try {
           const progress: DownloadProgress = await bilibiliApi.getDownloadProgress(backendId)
-
-          // 翻译阶段
-          let stageName = progress.stage || '处理中...'
-          if (progress.stage === 'video') stageName = '下载视频中...'
-          else if (progress.stage === 'audio') stageName = '下载音频中...'
-          else if (progress.stage === 'merging') stageName = '合并音视频中...'
-          else if (progress.stage === 'completed') stageName = '已完成'
-          else if (progress.message) stageName = progress.message
-
-          // 附加大小信息
-          if (progress.downloadedMB && progress.totalMB) {
-            stageName += ` (${progress.downloadedMB}/${progress.totalMB}MB)`
-          }
-
-          const updated: DownloadTask = {
-            ...task,
-            status: progress.status === 'completed' ? 'completed' : 'downloading',
-            stage: stageName,
-            percent: progress.percent || 0,
-            speed: progress.speed || '',
-          }
-
-          if (progress.status === 'completed') {
-            clearInterval(timer)
-            updated.percent = 100
-            updated.stage = '已完成'
-            updated.downloadUrl = progress.downloadUrl || ''
-
-            // 更新下载统计
-            const fileSizeBytes = (progress.totalMB || 0) * 1024 * 1024
-            this.recordDownloadComplete(fileSizeBytes)
-
-            // 触发浏览器下载
-            if (progress.downloadUrl) {
-              this.triggerBrowserDownload(progress.downloadUrl, progress.fileName || task.filename)
+          if (!current()) return
+          failures = 0
+          if (progress.status === 'unknown') {
+            task.status = 'error'
+            task.stage = '任务已过期或服务已重启，请重试'
+          } else if (progress.status === 'error' || progress.status === 'cancelled') {
+            task.status = progress.status
+            task.stage = progress.error || (progress.status === 'cancelled' ? '已取消' : '下载失败')
+          } else if (progress.status === 'completed') {
+            task.status = 'completed'
+            task.percent = 100
+            task.stage = '已完成'
+            task.downloadUrl = progress.downloadUrl
+            task.filename = progress.fileName || task.filename
+            this.recordDownloadComplete(Math.round((Number(progress.totalMB) || 0) * 1048576))
+            if (progress.downloadUrl) this.triggerBrowserDownload(progress.downloadUrl, task.filename)
+          } else if (Date.now() - startedAt > 60 * 60 * 1000) {
+            task.status = 'error'
+            task.stage = '处理超时'
+            void bilibiliApi.cancelDownload(backendId).catch(() => {})
+          } else {
+            const stages: Record<string, string> = { video: '下载视频中', audio: '下载音频中', merging: '合并音视频中' }
+            task.status = 'downloading'
+            task.percent = progress.percent || 0
+            task.speed = progress.speed || ''
+            task.stage = stages[progress.stage] || progress.message || progress.stage || '处理中'
+            if (progress.downloadedMB && progress.totalMB) {
+              task.stage += ' (' + progress.downloadedMB + '/' + progress.totalMB + ' MB)'
             }
-            this._processQueue()
-          } else if (progress.status === 'error') {
+          }
+        } catch {
+          if (current() && ++failures >= 5) {
+            task.status = 'error'
+            task.stage = '无法获取进度，请检查服务后重试'
+          }
+        } finally {
+          busy = false
+          if (current() && ['completed', 'error', 'cancelled'].includes(task.status)) {
             clearInterval(timer)
-            updated.status = 'error'
-            updated.stage = progress.error || '下载失败'
-            this._processQueue()
-          } else if (progress.status === 'cancelled') {
-            clearInterval(timer)
-            updated.status = 'cancelled'
-            updated.stage = '已取消'
+            task.pollingTimer = undefined
+            task.speed = ''
             this._processQueue()
           }
-
-          this.tasks[frontendId] = updated
-        } catch {
-          // 轮询失败，继续尝试
         }
-      }, 2000) // [P2] 降低轮询频率 800ms → 2000ms
-
-      // 保存 timer
-      const task = this.tasks[frontendId]
-      if (task) {
-        task.pollingTimer = timer
-        this.tasks[frontendId] = { ...task }
-      }
-
-      // 15 分钟超时
-      setTimeout(() => {
-        const t = this.tasks[frontendId]
-        if (t && ['starting', 'downloading'].includes(t.status)) {
-          clearInterval(timer)
-          this.tasks[frontendId] = { ...t, status: 'error', stage: '处理超时' }
-          this._processQueue()
-        }
-      }, 15 * 60 * 1000)
+      }, 2000)
+      this.tasks[frontendId].pollingTimer = timer
     },
 
-    /** 触发浏览器下载 */
     triggerBrowserDownload(url: string, filename: string) {
       const fullUrl = url.startsWith('http') ? url : `${window.location.origin}${url}`
       const link = document.createElement('a')
@@ -235,20 +213,23 @@ export const useDownloadStore = defineStore('download', {
     /** 取消任务 */
     async cancelTask(taskId: string) {
       const task = this.tasks[taskId]
-      if (!task) return
+      if (!task || !['pending', 'starting', 'downloading'].includes(task.status)) return
 
       if (task.pollingTimer) {
         clearInterval(task.pollingTimer)
       }
 
+      task.pollingTimer = undefined
+      task.status = 'cancelled'
+      task.stage = '已取消'
+      this._processQueue()
       if (task.backendTaskId) {
         try {
           await bilibiliApi.cancelDownload(task.backendTaskId)
         } catch { /* ignore */ }
       }
 
-      this.tasks[taskId] = { ...task, status: 'cancelled', stage: '已取消' }
-      this._processQueue()
+
     },
 
     /** 清除已完成/失败/取消的任务 */

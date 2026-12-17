@@ -5,7 +5,7 @@
       class="drawer"
       :class="{
         'drawer--single': !videoStore.isLoading && !videoStore.error && videoStore.currentResult && !videoStore.hasBatchResults,
-        'drawer--batch':  !videoStore.isLoading && !videoStore.error && videoStore.hasBatchResults,
+        'drawer--batch':  !videoStore.isLoading && (videoStore.hasBatchResults || videoStore.hasBatchErrors || videoStore.error),
         'drawer--loading': videoStore.isLoading,
       }"
     >
@@ -18,7 +18,7 @@
       <div v-if="hasContent" class="drawer__results" ref="resultsRef">
         <!-- Loading -->
         <div v-if="videoStore.isLoading" class="drawer__status">
-          <LoadingSpinner size="sm" text="正在解析视频信息..." />
+          <LoadingSpinner size="sm" :text="videoStore.batchProgress ? '正在解析 ' + videoStore.batchProgress.done + ' / ' + videoStore.batchProgress.total : '正在解析视频信息'" />
         </div>
 
         <!-- Error -->
@@ -40,11 +40,11 @@
           <div class="drawer__batch-head">
             <span>批量结果 · {{ videoStore.batchSummary }}</span>
             <button v-if="videoStore.batchResults.length" class="drawer__batch-dl" @click="downloadAll">
-              <i class="fas fa-download"></i> 全部下载
+              <i class="fas fa-download"></i> 下载本页
             </button>
           </div>
           <ResultRow
-            v-for="(v, i) in pagedBatchResults" :key="'ok-'+i"
+            v-for="(v, i) in pagedBatchResults" :key="(v.url || v.bvid || '') + '-' + i"
             :data="v" @toast="handleToast"
           />
           <!-- 分页控件 -->
@@ -81,12 +81,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { inject } from 'vue'
 import { useVideoStore } from '@/stores/video'
 import { useDownloadStore } from '@/stores/download'
 import { useAppStore } from '@/stores/app'
-import { QUALITY_MAP } from '@/types/video'
 import SearchBox from '@/components/video/SearchBox.vue'
 import ResultRow from '@/components/video/ResultRow.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -107,6 +106,9 @@ const hasContent = computed(() =>
 // 批量结果分页
 const BATCH_PAGE_SIZE = 20
 const batchPage = ref(1)
+const resultsRef = ref<HTMLElement>()
+watch(() => videoStore.isLoading, () => { batchPage.value = 1 })
+watch(batchPage, () => resultsRef.value?.scrollTo({ top: 0 }))
 const batchTotalPages = computed(() => Math.max(1, Math.ceil(videoStore.batchResults.length / BATCH_PAGE_SIZE)))
 const pagedBatchResults = computed(() => {
   const start = (batchPage.value - 1) * BATCH_PAGE_SIZE
@@ -115,33 +117,36 @@ const pagedBatchResults = computed(() => {
 
 function sanitize(s: string) { return s.replace(/[<>:"/\\|?*]/g, '_') }
 
-/** 全部下载：遍历批量结果，逐个创建下载任务（最多20个） */
+/** 下载本页：遍历批量结果，逐个创建下载任务（最多20个） */
 function downloadAll() {
-  const results = videoStore.batchResults
+  const results = pagedBatchResults.value
   if (!results.length) return
-  const MAX_BATCH_DOWNLOAD = 20
-  const toDownload = results.slice(0, MAX_BATCH_DOWNLOAD)
   const qn = appStore.quality
   let created = 0
-  for (const v of toDownload) {
+  for (const v of results) {
     const url = v.url || (v.bvid ? `https://www.bilibili.com/video/${v.bvid}` : '')
     if (!url) continue
-    const maxQ = v.maxQuality || 80
+    const maxQ = v.maxQuality || qn
     const actualQn = qn > maxQ ? maxQ : qn
-    const qName = QUALITY_MAP[actualQn] || String(actualQn)
-    const fname = `${qName}_${sanitize(v.title || 'video')}.mp4`
-    downloadStore.createTask(url, fname, actualQn, appStore.videoFormat)
+    const title = sanitize(v.title || 'video')
+    if (appStore.format === 'cover') {
+      const cover = v.cover || v.thumbnail
+      if (!cover) continue
+      downloadStore.directDownload('/api/video/cover?url=' + encodeURIComponent(cover), title + '_封面.jpg')
+    } else {
+      const format = appStore.format === 'audio' ? appStore.audioFormat : appStore.videoFormat
+      downloadStore.createTask(url, title + '.' + format, actualQn, format)
+    }
     created++
   }
   if (created > 0) {
-    downloadStore.panelOpen = true
-    const extra = results.length > MAX_BATCH_DOWNLOAD ? `（仅前 ${MAX_BATCH_DOWNLOAD} 个）` : ''
-    toast?.(`已创建 ${created} 个下载任务${extra}`, 'success')
+    downloadStore.panelOpen = appStore.format !== 'cover'
+    toast?.('已提交 ' + created + ' 个下载任务', 'success')
   }
 }
 
 function handleToast(msg: string, type: string) { toast?.(msg, type) }
-function retry() { const u = videoStore.inputUrl.trim(); if (u) videoStore.smartParse(u) }
+function retry() { const u = videoStore.inputUrl.trim(); if (u) void videoStore.smartParse(u).catch(() => {}) }
 </script>
 
 <style lang="scss" scoped>
@@ -164,7 +169,7 @@ function retry() { const u = videoStore.inputUrl.trim(); if (u) videoStore.smart
   z-index: 200;
 
   // 毛玻璃面板
-  background: rgba(15, 17, 22, 0.82);
+  background: rgba(15, 17, 22, 0.92);
   backdrop-filter: blur(24px) saturate(1.6);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -178,7 +183,7 @@ function retry() { const u = videoStore.inputUrl.trim(); if (u) videoStore.smart
 
   // -- 有单个结果 --
   &--single .drawer__results {
-    max-height: 80px;
+    max-height: 50vh;
   }
 
   // -- 批量 --
@@ -397,11 +402,11 @@ function retry() { const u = videoStore.inputUrl.trim(); if (u) videoStore.smart
 @include mobile {
   .drawer {
     width: calc(100% - 16px);
-    bottom: 50px; // 给 footer 留空间
+    bottom: calc(62px + env(safe-area-inset-bottom));
     border-radius: 14px;
 
-    &--batch .drawer__results {
-      max-height: 45vh;
+    &--single .drawer__results, &--batch .drawer__results {
+      max-height: min(45dvh, max(92px, 100dvh - 405px));
     }
   }
 }

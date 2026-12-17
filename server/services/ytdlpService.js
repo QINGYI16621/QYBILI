@@ -1,10 +1,11 @@
-const { exec, spawn } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
 const execAsync = promisify(exec);
+const runFile = promisify(execFile);
 
 /**
  * yt-dlp 服务
@@ -68,9 +69,15 @@ class YtdlpService {
             return {
                 available: this.ytdlpAvailable,
                 command: this.ytdlpCommand,
+                version: this.ytdlpVersion,
                 ffmpegAvailable: this.ffmpegAvailable
             };
         }
+
+        try {
+            await runFile('ffmpeg', ['-version'], { timeout: 5000, windowsHide: true });
+            this.ffmpegAvailable = true;
+        } catch { this.ffmpegAvailable = false; }
 
         const commands = ['yt-dlp', 'youtube-dl'];
 
@@ -79,14 +86,7 @@ class YtdlpService {
                 const { stdout } = await execAsync(`${cmd} --version`, { timeout: 10000 });
                 this.ytdlpAvailable = true;
                 this.ytdlpCommand = cmd;
-
-                // 检查 ffmpeg
-                try {
-                    await execAsync('ffmpeg -version', { timeout: 5000 });
-                    this.ffmpegAvailable = true;
-                } catch {
-                    this.ffmpegAvailable = false;
-                }
+                this.ytdlpVersion = stdout.trim();
 
                 return {
                     available: true,
@@ -102,6 +102,7 @@ class YtdlpService {
         this.ytdlpAvailable = false;
         return {
             available: false,
+            ffmpegAvailable: this.ffmpegAvailable,
             error: 'yt-dlp 或 youtube-dl 未安装'
         };
     }
@@ -132,7 +133,7 @@ class YtdlpService {
         const cookieFile = cookie ? this.buildCookieFile(cookie) : null;
 
         // 构建参数
-        const args = ['--dump-json', '--no-playlist'];
+        const args = ['--ignore-config', '--dump-json', '--no-playlist'];
         // 显式设置 UA / Referer
         if (headers['Referer']) args.push('--referer', headers['Referer']);
         if (headers['User-Agent']) args.push('--user-agent', headers['User-Agent']);
@@ -144,20 +145,16 @@ class YtdlpService {
         } else if (cookie) {
             args.push('--add-header', `Cookie:${cookie}`);
         }
-        args.push(url);
-
-        // 转义参数为安全命令行
-        const escapeArg = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
-        const cmd = `${check.command} ${args.map(escapeArg).join(' ')}`;
-
+        args.push('--', url);
         try {
-            const { stdout } = await execAsync(cmd, {
+            const { stdout } = await runFile(check.command, args, {
+                windowsHide: true,
                 timeout: 60000,
                 maxBuffer: 10 * 1024 * 1024
             });
             return JSON.parse(stdout);
         } catch (error) {
-            throw new Error(`获取视频信息失败: ${error.message}`);
+            throw new Error('获取视频信息失败，请检查链接或稍后重试');
         } finally {
             // 清理临时 cookie 文件
             if (cookieFile) {
@@ -167,8 +164,34 @@ class YtdlpService {
     }
 
     /**
-     * 获取可用格式列表
+     * 读取公开投稿列表，作为主接口暂不可用时的备选。
      */
+    async getBilibiliUserVideos(uid) {
+        if (!/^[1-9]\d{0,18}$/.test(uid)) throw new Error('UID 格式错误');
+        const check = await this.checkAvailable();
+        if (!check.available) throw new Error('未安装 yt-dlp');
+        const args = [
+            '--ignore-config', '--flat-playlist', '--playlist-end', '200', '--dump-single-json',
+            '--', 'https://space.bilibili.com/' + uid + '/video'
+        ];
+        const { stdout } = await runFile(check.command, args, {
+            windowsHide: true, timeout: 60000, maxBuffer: 16 * 1024 * 1024
+        });
+        const playlist = JSON.parse(stdout);
+        const videos = [];
+        for (const item of playlist.entries || []) {
+            const bvid = (item?.url || item?.webpage_url || item?.id || '').match(/BV[a-zA-Z0-9]{10}/)?.[0];
+            if (!bvid) continue;
+            videos.push({
+                bvid, url: 'https://www.bilibili.com/video/' + bvid,
+                title: item.title || bvid, author: item.uploader || playlist.uploader || '',
+                thumbnail: item.thumbnail || item.thumbnails?.[0]?.url || '',
+                duration: this.formatDuration(item.duration), views: item.view_count, platform: '哔哩哔哩'
+            });
+        }
+        return { success: true, total: videos.length, videos };
+    }
+
     async getFormats(url) {
         const info = await this.getVideoInfo(url);
         return info.formats || [];
@@ -202,7 +225,7 @@ class YtdlpService {
                 '-f', formatOption,
                 '--merge-output-format', 'mp4',
                 '-o', '-', // 输出到 stdout
-                url
+                '--', url
             ];
 
             const ytdlp = spawn(check.command, args, {
@@ -247,10 +270,9 @@ class YtdlpService {
             formatOption = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
         }
 
-        const command = `${check.command} -f "${formatOption}" --merge-output-format mp4 -o "${outputPath}" "${url}"`;
-
+        const args = ['-f', formatOption, '--merge-output-format', 'mp4', '-o', outputPath, '--', url];
         try {
-            await execAsync(command, { timeout: 600000 }); // 10分钟超时
+            await runFile(check.command, args, { windowsHide: true, timeout: 600000 }); // 10分钟超时
             return outputPath;
         } catch (error) {
             throw new Error(`下载失败: ${error.message}`);

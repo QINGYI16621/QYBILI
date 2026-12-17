@@ -75,9 +75,13 @@ export const useAuthStore = defineStore('auth', {
     }) {
       this.stopQRPolling()
 
-      this.qrCheckInterval = setInterval(async () => {
+      let busy = false
+      const timer = setInterval(async () => {
+        if (busy) return
+        busy = true
         try {
           const res = await authApi.checkQRStatus(key)
+          if (this.qrCheckInterval !== timer) return
 
           switch (res.status) {
             case 'scanned':
@@ -98,9 +102,11 @@ export const useAuthStore = defineStore('auth', {
           }
         } catch (err) {
           console.error('[QR Poll] 轮询出错:', err)
-          // 继续轮询
+        } finally {
+          busy = false
         }
       }, 2000)
+      this.qrCheckInterval = timer
     },
 
     /** 停止轮询 */

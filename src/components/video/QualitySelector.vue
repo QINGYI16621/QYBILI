@@ -105,4 +105,9 @@ function select(opt: typeof QUALITY_OPTIONS[number]) {
     color: var(--color-primary);
   }
 }
+@media (max-width: 767px) {
+  .q-chip { padding: 5px 6px; font-size: 11px; }
+  .q-vip { display: none; }
+  .quality-bar { gap: 2px; }
+}
 </style>

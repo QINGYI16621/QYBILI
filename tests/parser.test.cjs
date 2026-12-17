@@ -1,0 +1,162 @@
+const { test, before, after, afterEach } = require('node:test')
+const assert = require('node:assert/strict')
+const axios = require('axios')
+const { once } = require('node:events')
+const { canonical, selectPart, resolveInput } = require('../server/helpers/videoInput')
+const { isAllowedCdnUrl } = require('../server/helpers/bilibili')
+const ProgressTracker = require('../server/shared/progressTracker')
+process.env.ADMIN_PWD = ''
+const app = require('../server/index')
+const service = require('../server/services/bilibiliService')
+const originalGet = axios.get
+const info = {
+  bvid: 'BV17x411w7KC', title: '测试合集', cid: 100, aid: 170001, owner: { name: '测试' },
+  pages: [{ page: 1, cid: 100, part: '第一集', duration: 5 }, { page: 2, cid: 200, part: '第二集', duration: 7 }]
+}
+let server, base
+before(async () => {
+  server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  base = 'http://127.0.0.1:' + server.address().port
+})
+after(() => { server.close(); service.progressTracker.destroy() })
+afterEach(() => { axios.get = originalGet })
+
+const post = (path, body) => fetch(base + path, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+})
+const url = 'https://www.bilibili.com/video/' + info.bvid
+function fixture(qualities = [16, 32, 32]) {
+  const calls = []
+  axios.get = async (path, config) => {
+    calls.push([path, config.params])
+    if (path.endsWith('/view')) return { data: { code: 0, data: info } }
+    if (path.endsWith('/playurl')) return { data: { code: 0, data: { dash: { video: qualities.map(id => ({ id })) } } } }
+    throw new Error('unexpected path')
+  }
+  return calls
+}
+
+test('识别分享文案、移动端、大小写敏感 BV、AV、番剧', () => {
+  assert.equal(canonical('分享 https://m.bilibili.com/video/bv17x411w7KC/?x=1&p=2。'), url + '?p=2')
+  assert.equal(canonical('BV17x411w7KC'), url)
+  assert.notEqual(canonical('BV17x411w7Kc'), url)
+  assert.equal(canonical('AV170001?p=2'), 'https://www.bilibili.com/video/av170001?p=2')
+  assert.equal(canonical('https://www.bilibili.com/bangumi/play/ep123?from=a'), 'ep123')
+  assert.equal(canonical('SS123'), 'ss123')
+})
+test('拒绝错误域名、空值与无效 P 数', () => {
+  for (const input of [42, '', 'BV1', url + '?p=0', url + '?p=2a', 'http://other.test/video/BV17x411w7KC']) {
+    assert.throws(() => canonical(input), { status: 400 })
+  }
+  assert.throws(() => selectPart(info, url + '?p=3'), { status: 400 })
+  assert.equal(isAllowedCdnUrl('https://i1.hdslb.com/file'), true)
+  assert.equal(isAllowedCdnUrl('https://examplehdslb.com/file'), false)
+  assert.equal(isAllowedCdnUrl('file://i1.hdslb.com/file'), false)
+})
+test('短链仅跟随受支持的跳转并终止循环', async () => {
+  const client = location => ({ get: async (_, config) => {
+    assert.equal(config.maxRedirects, 0)
+    assert.equal(config.headers.Cookie, undefined)
+    return { headers: { location } }
+  } })
+  assert.equal(await resolveInput('b23.tv/abc', client(url + '?p=2')), url + '?p=2')
+  await assert.rejects(resolveInput('b23.tv/abc', client('https://example.org')), { status: 400 })
+  await assert.rejects(resolveInput('b23.tv/abc', client('https://b23.tv/abc')), { status: 400 })
+})
+test('单条解析、画质与下载选中同一分集', async () => {
+  const calls = fixture()
+  const result = await (await post('/api/parse', { url: 'av170001?p=2' })).json()
+  assert.equal(result.data.url, url + '?p=2')
+  assert.equal(result.data.duration, 7)
+  assert.equal(result.data.cid, 200)
+  assert.equal(result.data.page, 2)
+  assert.deepEqual(result.data.qualities.map(q => q.qn), [32, 16])
+  assert.deepEqual(calls[0][1], { aid: '170001' })
+  assert.equal(calls[1][1].cid, 200)
+  const download = await service.getVideoInfo(result.data.url)
+  assert.equal(download.cid, 200)
+  assert.match(download.title, /P2 第二集/)
+})
+test('画质列表为空或上游超时仍保留元数据', async () => {
+  fixture([])
+  const result = await (await post('/api/parse', { url })).json()
+  assert.equal(result.data.maxQuality, 0)
+  assert.deepEqual(result.data.qualities, [])
+  axios.get = async path => {
+    if (path.endsWith('/view')) return { data: { code: 0, data: info } }
+    throw new Error('timeout')
+  }
+  assert.equal((await (await post('/api/parse', { url })).json()).data.bvid, info.bvid)
+})
+test('批量顺序、部分失败、按分集去重以及数量限制', async () => {
+  const calls = fixture()
+  const urls = [url + '?p=2', '非法输入', info.bvid, url + '?p=2']
+  const data = await (await post('/api/parse/batch', { urls })).json()
+  assert.deepEqual(data.results.map(r => r.data?.cid), [200, undefined, 100, 200])
+  assert.deepEqual(data.results.map(r => r.url), urls)
+  assert.equal(data.results[1].retryable, false)
+  assert.equal(calls.filter(c => c[0].endsWith('/view')).length, 2)
+  assert.equal((await post('/api/parse/batch', { urls: Array(51).fill(url) })).status, 400)
+})
+test('非法链接、无此分集与超时均有清晰的 HTTP 状态', async () => {
+  fixture()
+  assert.equal((await post('/api/parse', {})).status, 400)
+  assert.equal((await post('/api/parse', { url: url + '?p=42' })).status, 400)
+  axios.get = async () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) }
+  assert.equal((await post('/api/parse', { url })).status, 504)
+})
+test('二维码在本机渲染，等待扫码和过期状态可识别', async () => {
+  let status = 86101
+  axios.get = async path => ({ data: { code: 0, data: path.endsWith('generate') ?
+    { url: 'https://example.test/qr', qrcode_key: 'mock' } : { code: status } } })
+  const qr = await fetch(base + '/api/bilibili/qrcode')
+  assert.equal(qr.headers.get('cache-control'), 'no-store')
+  assert.match((await qr.json()).qrcodeUrl, /^data:image\/png;base64,/)
+  const check = async () => (await (await fetch(base + '/api/bilibili/qrcode/check?key=mock')).json()).status
+  assert.equal(await check(), 'waiting')
+  status = 86038
+  assert.equal(await check(), 'expired')
+})
+test('未知 API 立即返回 404，管理功能默认关闭', async () => {
+  for (const path of ['/api/unknown', '/admin/unknown', '/api/download-file/unknown']) {
+    assert.equal((await fetch(base + path, { signal: AbortSignal.timeout(2000) })).status, 404)
+  }
+  assert.equal((await post('/api/admin/announcement', {})).status, 403)
+  const health = await fetch(base + '/api/health', { headers: { origin: 'http://127.0.0.1:7621' } })
+  assert.equal((await health.json()).service, 'qybili')
+  assert.equal((await fetch(base + '/api/health', { headers: { origin: 'https://example.org' } })).status, 403)
+})
+test('取消任务后迟到的下载通知不会覆盖最终状态', () => {
+  const progress = new ProgressTracker()
+  progress.set('t', { status: 'cancelled' })
+  progress.update('t', { status: 'completed' })
+  assert.equal(progress.get('t').status, 'cancelled')
+  progress.destroy()
+})
+test('扫码账号优先于全局配置，登录状态不会串用', () => {
+  const previous = service.envCookies
+  try {
+    service.envCookies = { SESSDATA: 'global-test' }
+    assert.equal(service.getEffectiveCookie({ SESSDATA: 'user-test' }), 'SESSDATA=user-test')
+  } finally {
+    service.envCookies = previous
+  }
+})
+
+test('格式校验先于创建任务，默认不生成临时文件', async () => {
+  const response = await post('/api/bilibili/download-task', { url, format: 'bad' })
+  assert.equal(response.status, 400)
+  assert.equal(service.activeDownloads.size, 0)
+})
+test('解析阶段取消可立即释放槽位，重复取消无副作用', async t => {
+  let finish
+  t.mock.method(service, 'getDirectLinks', () => new Promise(resolve => { finish = resolve }))
+  const { taskId } = await (await post('/api/bilibili/download-task', { url })).json()
+  assert.equal((await (await post('/api/cancel-download/' + taskId, {})).json()).cancelled, true)
+  finish({})
+  assert.equal((await (await post('/api/cancel-download/' + taskId, {})).json()).cancelled, false)
+  assert.equal(service.activeDownloads.size, 0)
+  const progress = await (await fetch(base + '/api/download-progress/' + taskId)).json()
+  assert.equal(progress.data.status, 'cancelled')
+})

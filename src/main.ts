@@ -1,3 +1,6 @@
+import 'live2d-widgets/dist/waifu.css'
+import 'aplayer/dist/APlayer.min.css'
+import '@fortawesome/fontawesome-free/css/all.min.css'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
@@ -36,4 +39,4 @@ app.mount('#app')
 initCursorTrail()
 
 // 看板娘 AI 聊天系统（拆分到独立模块）
-initWaifuChat()
+if (window.matchMedia('(min-width: 1024px)').matches) initWaifuChat()

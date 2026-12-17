@@ -135,9 +135,10 @@ module.exports = {
   },
 
   /**
-   * 获取有效的 Cookie 字符串（优先：环境 Cookie > 登录 Cookie > 基础 Cookie）
+   * 获取有效的 Cookie 字符串（优先：登录 Cookie > 环境 Cookie > 基础 Cookie）
    */
   getEffectiveCookie(cookies = null) {
+      if (cookies) return this.formatCookies(cookies);
       if (this.envCookies?.SESSDATA) {
           const parts = [];
           if (this.envCookies.SESSDATA) parts.push(`SESSDATA=${this.envCookies.SESSDATA}`);
@@ -145,7 +146,6 @@ module.exports = {
           if (this.envCookies.DedeUserID) parts.push(`DedeUserID=${this.envCookies.DedeUserID}`);
           return parts.join('; ');
       }
-      if (cookies) return this.formatCookies(cookies);
       return this.baseCookie;
   }
 };

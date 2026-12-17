@@ -28,6 +28,7 @@ export interface VideoData {
   replies?: number
   danmakus?: number
   // 多 P 分集
+  page?: number
   pages?: { page: number; part: string; cid: number; duration: number }[]
 }
 
@@ -50,7 +51,7 @@ export interface HistoryItem {
 export const QUALITY_MAP: Record<number, string> = {
   120: '4K',
   116: '1080P高帧率',
-  112: '1080P高帧率',
+  112: '1080P+',
   80: '1080P',
   64: '720P',
   32: '480P',

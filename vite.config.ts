@@ -6,14 +6,15 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src'),
+      '@': resolve(import.meta.dirname, 'src'),
     },
   },
   server: {
     port: 7622,
     proxy: {
+      '/vendor': 'http://127.0.0.1:7621',
       '/api': {
-        target: 'http://localhost:7621',
+        target: 'http://127.0.0.1:7621',
         changeOrigin: true,
         // 关键：转发 cookie 以支持登录会话
         cookieDomainRewrite: { '*': '' },
@@ -31,7 +32,7 @@ export default defineConfig({
         },
       },
       '/admin': {
-        target: 'http://localhost:7621',
+        target: 'http://127.0.0.1:7621',
         changeOrigin: true,
       },
     },

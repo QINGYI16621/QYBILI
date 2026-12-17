@@ -18,9 +18,22 @@ module.exports = {
    * 确保下载目录存在
    */
   ensureDownloadDir() {
-      if (!fs.existsSync(this.downloadDir)) {
-          fs.mkdirSync(this.downloadDir, { recursive: true });
-      }
+      fs.mkdirSync(this.downloadDir, { recursive: true });
+      // 只清理本程序上一次异常退出后遗留的独立任务目录。
+      fs.promises.readdir(this.downloadDir, { withFileTypes: true }).then(async entries => {
+          for (const entry of entries) {
+              if (!entry.isDirectory() || !/^qy-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
+              const dir = path.join(this.downloadDir, entry.name);
+              try {
+                  const stat = await fs.promises.lstat(dir);
+                  if (!stat.isDirectory() || Date.now() - stat.mtimeMs < 86400000) continue;
+                  const files = await fs.promises.readdir(dir);
+                  if (files.some(name => !/^(video\.m4s|audio\.m4s|output\.(mp4|mp3|m4a|aac|flac|webm|mkv|flv))$/.test(name))) continue;
+                  for (const file of files) await fs.promises.unlink(path.join(dir, file));
+                  await fs.promises.rmdir(dir);
+              } catch { /* 其他实例可能已回收该目录 */ }
+          }
+      }).catch(error => console.warn('[下载] 跳过临时文件清理', error.code));
   },
 
   /**
@@ -47,12 +60,12 @@ module.exports = {
           method: 'GET',
           url: url,
           responseType: 'stream',
-          timeout: 300000,
+          timeout: 12000,
           headers: this.headers,
           signal: abortController.signal
       });
 
-      const writer = fs.createWriteStream(outputPath);
+      const writer = fs.createWriteStream(outputPath, { flags: 'wx' });
 
       // 获取文件总大小
       const totalSize = parseInt(response.headers['content-length'], 10) || 0;
@@ -85,7 +98,9 @@ module.exports = {
               if (taskId && this.progressTracker) {
                   this.progressTracker.set(taskId, {
                       stage: stage || label,
-                      percent: percent,
+                      percent: stage === 'video' ? Math.round(percent * 0.75)
+                          : stage === 'audio' && !this.activeDownloads.get(taskId)?.audioOnly
+                              ? 75 + Math.round(percent * 0.19) : Math.round(percent * 0.94),
                       downloadedMB: downloadedMB,
                       totalMB: totalMB,
                       speed: speed + ' MB/s',
@@ -98,40 +113,9 @@ module.exports = {
           }
       });
 
-      response.data.pipe(writer);
-
-      return new Promise((resolve, reject) => {
-          writer.on('finish', () => {
-              const finalMB = (downloadedSize / 1024 / 1024).toFixed(2);
-              console.log(`\r✅ ${label}完成: ${finalMB}MB                    `);
-
-              // 报告该阶段完成
-              if (taskId && this.progressTracker) {
-                  this.progressTracker.set(taskId, {
-                      stage: stage || label,
-                      percent: 100,
-                      downloadedMB: finalMB,
-                      totalMB: finalMB,
-                      speed: '0 MB/s',
-                      status: 'stage_complete'
-                  });
-              }
-
-              resolve(outputPath);
-          });
-          writer.on('error', (err) => {
-              // 取消时关闭写入流
-              writer.close();
-              reject(err);
-          });
-
-          // 监听取消信号
-          abortController.signal.addEventListener('abort', () => {
-              response.data.destroy();
-              writer.close();
-              reject(new Error('下载已取消'));
-          });
-      });
+      await require('node:stream/promises').pipeline(response.data, writer, { signal: abortController.signal });
+      if (totalSize && downloadedSize !== totalSize) throw new Error('下载不完整，请重试');
+      return outputPath;
   },
 
   /**

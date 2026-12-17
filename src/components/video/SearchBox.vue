@@ -9,8 +9,10 @@
           ref="inputRef"
           class="hero-search__input"
           v-model="videoStore.inputUrl"
+          :readonly="videoStore.isLoading"
+          aria-label="视频链接或视频编号"
           rows="1"
-          placeholder="粘贴视频/番剧链接，开始解析...（支持 BV/AV/ep/ss 号 | Shift+Enter 换行）"
+          placeholder="粘贴链接或输入 BV、AV 号，Shift + Enter 换行批量解析"
           @focus="isFocused = true"
           @blur="isFocused = false"
           @keydown="onKeydown"
@@ -20,7 +22,7 @@
           @dragover.prevent
         />
         <button
-          v-if="videoStore.inputUrl.trim()"
+          v-if="videoStore.inputUrl.trim() && !videoStore.isLoading"
           class="hero-search__clear"
           @click="clearInput"
           title="清空"
@@ -29,11 +31,12 @@
         </button>
         <button
           class="hero-search__submit"
+          aria-label="开始解析"
           @click="handleParse"
           :disabled="videoStore.isLoading || !videoStore.inputUrl.trim()"
         >
           <i :class="videoStore.isLoading ? 'fas fa-circle-notch fa-spin' : 'fas fa-arrow-right'"></i>
-          <span class="hero-search__submit-text">{{ videoStore.isLoading ? '解析中' : '去水印下载' }}</span>
+          <span class="hero-search__submit-text">{{ videoStore.isLoading ? '解析中' : '开始解析' }}</span>
         </button>
       </div>
 
@@ -116,7 +119,7 @@ import QualitySelector from '@/components/video/QualitySelector.vue'
 const appStore = useAppStore()
 const videoStore = useVideoStore()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'showLogin'): void
   (e: 'toast', message: string, type: string): void
 }>()
@@ -139,6 +142,7 @@ function onDocClick(e: MouseEvent) {
 
 // Shift+Enter 换行，Enter 触发搜索
 function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing || videoStore.isLoading) return
   if (e.key === 'Enter') {
     if (e.shiftKey) {
       // 放行换行，等下一帧自动调整高度
@@ -176,6 +180,7 @@ function onPaste() {
 
 /** #8 拖拽文件/文本输入 */
 function onDrop(e: DragEvent) {
+  if (videoStore.isLoading) return
   const dt = e.dataTransfer
   if (!dt) return
 
@@ -205,6 +210,7 @@ function onDrop(e: DragEvent) {
 }
 
 async function pasteFromClipboard() {
+  if (videoStore.isLoading) return
   try {
     const text = await navigator.clipboard.readText()
     if (text.trim()) {
@@ -213,7 +219,8 @@ async function pasteFromClipboard() {
       handleParse()
     }
   } catch {
-    // 浏览器不支持或用户拒绝
+    inputRef.value?.focus()
+    emit('toast', '请在输入框里直接粘贴链接', 'info')
   }
 }
 
@@ -229,10 +236,12 @@ function clearInput() {
 }
 
 function toggleHistory() {
+  if (!videoStore.history.length) return emit('toast', '还没有解析记录', 'info')
   historyOpen.value = !historyOpen.value
 }
 
 function useHistoryItem(item: HistoryItem) {
+  if (videoStore.isLoading) return
   videoStore.inputUrl = item.url
   historyOpen.value = false
   showTools.value = true
@@ -256,7 +265,8 @@ onUnmounted(() => {
 })
 
 async function handleParse() {
-  if (!videoStore.inputUrl.trim()) return
+  if (videoStore.isLoading || !videoStore.inputUrl.trim()) return
+  nextTick(autoResize)
   showTools.value = true
   try { await videoStore.smartParse(videoStore.inputUrl.trim()) } catch { /* store handles */ }
 }
@@ -445,6 +455,7 @@ async function handleParse() {
     gap: 6px;
     flex: 1;
     min-width: 0;
+    @include mobile { flex: 1 0 100%; justify-content: center; }
     overflow-x: auto;
     @include hide-scrollbar;
   }

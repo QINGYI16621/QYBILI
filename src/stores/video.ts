@@ -24,28 +24,6 @@ interface VideoState {
   inputUrl: string
 }
 
-// 解析缓存：同 BV 号 5 分钟内不重复请求
-const parseCache = new Map<string, { data: VideoData; timestamp: number }>()
-const CACHE_TTL = 5 * 60 * 1000  // 5 分钟
-const MAX_CACHE_SIZE = 100       // [P2] 最大缓存数量，防止内存泄漏
-
-function getCachedResult(url: string): VideoData | null {
-  const key = url.match(/BV\w+/i)?.[0]?.toUpperCase() || url
-  const cached = parseCache.get(key)
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.data
-  return null
-}
-
-function setCacheResult(url: string, data: VideoData) {
-  const key = data.bvid?.toUpperCase() || url.match(/BV\w+/i)?.[0]?.toUpperCase() || url
-  // [P2] LRU 淘汰：超出上限时删除最旧的条目
-  if (parseCache.size >= MAX_CACHE_SIZE) {
-    const oldestKey = parseCache.keys().next().value
-    if (oldestKey) parseCache.delete(oldestKey)
-  }
-  parseCache.set(key, { data, timestamp: Date.now() })
-}
-
 export const useVideoStore = defineStore('video', {
   state: (): VideoState => ({
     currentResult: null,
@@ -77,22 +55,12 @@ export const useVideoStore = defineStore('video', {
     /** 解析单个视频 */
     async parseVideo(url: string) {
       this.isLoading = true
-      this.error = null
-      this.currentResult = null
-      this.batchResults = []
-      this.batchErrors = []
+      this.clearResult()
 
       try {
-        // 命中缓存直接返回
-        const cached = getCachedResult(url)
-        if (cached) {
-          this.currentResult = cached
-          return cached
-        }
         const result = await bilibiliApi.parseVideo(url)
-        setCacheResult(url, result)
         this.currentResult = result
-        this.addToHistory(url, result)
+        this.addToHistory(result.url || url, result)
         return result
       } catch (e: unknown) {
         this.error = e instanceof Error ? e.message : '解析失败'
@@ -104,84 +72,57 @@ export const useVideoStore = defineStore('video', {
 
     /** 批量解析（保留失败项，支持去重） */
     async parseBatch(urls: string[]) {
-      // 前端限制最多 50 条
-      const MAX_BATCH = 50
-      if (urls.length > MAX_BATCH) {
-        urls = urls.slice(0, MAX_BATCH)
-        console.warn(`[Batch] 超过 ${MAX_BATCH} 条限制，已截断`)
+      this.clearResult()
+      const uniqueUrls = [...new Set(urls.map(u => u.trim()).filter(Boolean))]
+      if (uniqueUrls.length > 50) {
+        this.error = '单次最多解析 50 个链接，请分批提交'
+        return
       }
-
       this.isLoading = true
-      this.error = null
-      this.currentResult = null
-      this.batchResults = []
-      this.batchErrors = []
-      this.batchProgress = { done: 0, total: urls.length }
-
-      // 去重
-      const seen = new Set<string>()
-      const uniqueUrls: string[] = []
-      let dupCount = 0
-      for (const u of urls) {
-        const key = u.match(/BV\w+/i)?.[0]?.toUpperCase() || u.trim()
-        if (seen.has(key)) { dupCount++; continue }
-        seen.add(key)
-        uniqueUrls.push(u)
-      }
-      if (dupCount > 0) {
-        console.log(`[Batch] 去重 ${dupCount} 条重复链接`)
-        this.batchProgress.total = uniqueUrls.length
-      }
-
+      this.batchProgress = { done: 0, total: uniqueUrls.length }
       try {
-        const result = await bilibiliApi.parseBatch(uniqueUrls)
-
-        // 分拣成功和失败
-        for (const r of result.results) {
-          if (r.success && r.data) {
-            setCacheResult(r.url, r.data)
-            this.batchResults.push(r.data)
-          } else {
-            this.batchErrors.push({
-              url: r.url,
-              error: r.error || '未知错误',
-              retryable: r.retryable !== false,
-            })
+        // 小批量提交，保留其他批次的成功结果。
+        for (let i = 0; i < uniqueUrls.length; i += 6) {
+          const chunk = uniqueUrls.slice(i, i + 6)
+          try {
+            const { results } = await bilibiliApi.parseBatch(chunk)
+            for (const r of results) {
+              if (r.success && r.data) this.batchResults.push(r.data)
+              else this.batchErrors.push({ url: r.url, error: r.error || '解析失败', retryable: r.retryable !== false })
+            }
+          } catch (e) {
+            const error = e instanceof Error ? e.message : '批量解析失败'
+            for (const url of chunk) this.batchErrors.push({ url, error, retryable: true })
           }
+          this.batchProgress = { done: i + chunk.length, total: uniqueUrls.length }
         }
-
-        this.batchProgress = { done: uniqueUrls.length, total: uniqueUrls.length }
-        return result
-      } catch (e: unknown) {
-        this.error = e instanceof Error ? e.message : '批量解析失败'
-        throw e
       } finally {
         this.isLoading = false
       }
     },
 
-    /** 重试单个失败链接 */
     async retryBatchError(index: number) {
       const item = this.batchErrors[index]
       if (!item) return
       try {
         const result = await bilibiliApi.parseVideo(item.url)
-        setCacheResult(item.url, result)
+        if (!this.batchErrors.includes(item)) return
         this.batchResults.push(result)
-        this.batchErrors.splice(index, 1)
+        this.batchErrors.splice(this.batchErrors.indexOf(item), 1)
       } catch (e: unknown) {
-        this.batchErrors[index].error = e instanceof Error ? e.message : '重试失败'
+        item.error = e instanceof Error ? e.message : '重试失败'
       }
     },
 
     /** 收藏夹 */
     async parseFavorites(id: string) {
       this.isLoading = true
-      this.error = null
+      this.clearResult()
 
       try {
         const results = await bilibiliApi.getFavorites(id)
         this.batchResults = results
+        if (!results.length) this.error = '没有找到可用的视频'
         return results
       } catch (e: unknown) {
         this.error = e instanceof Error ? e.message : '收藏夹解析失败'
@@ -194,11 +135,12 @@ export const useVideoStore = defineStore('video', {
     /** 用户投稿 */
     async parseUserVideos(uid: string) {
       this.isLoading = true
-      this.error = null
+      this.clearResult()
 
       try {
         const results = await bilibiliApi.getUserVideos(uid)
         this.batchResults = results
+        if (!results.length) this.error = '没有找到可用的视频'
         return results
       } catch (e: unknown) {
         this.error = e instanceof Error ? e.message : '用户投稿解析失败'
@@ -210,6 +152,7 @@ export const useVideoStore = defineStore('video', {
 
     /** 智能解析 - 根据输入内容自动选择解析方式 */
     async smartParse(input: string) {
+      if (this.isLoading) return
       const lines = input.trim().split('\n').map((l) => l.trim()).filter(Boolean)
 
       if (lines.length === 0) {
@@ -217,6 +160,7 @@ export const useVideoStore = defineStore('video', {
         return
       }
 
+      if (lines.length > 1) return this.parseBatch(lines)
       const firstLine = lines[0]
 
       // 收藏夹链接（多种格式）
@@ -246,9 +190,7 @@ export const useVideoStore = defineStore('video', {
       }
 
       // 多链接批量处理
-      if (lines.length > 1) {
-        return this.parseBatch(lines)
-      }
+
 
       // 单链接
       return this.parseVideo(firstLine)

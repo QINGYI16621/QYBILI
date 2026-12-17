@@ -96,7 +96,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, provide, onMounted, onUnmounted } from 'vue'
+import { ref, provide, onMounted, onUnmounted } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useDownloadStore } from '@/stores/download'
@@ -114,7 +114,7 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const downloadStore = useDownloadStore()
 const carousel = useCarousel()
-const mascot = useMascot()
+useMascot()
 const toastRef = ref<InstanceType<typeof AppToast>>()
 
 // 通告系统
@@ -171,112 +171,12 @@ function showToast(message: string, type: string = 'info') {
 provide('toast', showToast)
 
 function toggleMusic() {
+  if (!(window as any).__aplayerInstance) {
+    showToast('暂无可播放音乐，请检查歌单服务配置', 'info')
+    return
+  }
   const fn = (window as any).__toggleMusicPlayer
   if (typeof fn === 'function') fn()
-}
-
-// 保存当前背景图（从浏览器显示的图直接导出）
-function saveBgImage() {
-  // 找到当前活跃的背景层
-  const layers = document.querySelectorAll('.bg-carousel__layer.active')
-  const layer = layers[0] as HTMLElement
-  if (!layer) { showToast('暂无背景图', 'warning'); return }
-
-  const bgStyle = getComputedStyle(layer).backgroundImage
-  const match = bgStyle.match(/url\(["']?(.*?)["']?\)/)
-  if (!match || !match[1]) { showToast('暂无背景图', 'warning'); return }
-
-  const imgUrl = match[1]
-  showToast('正在保存...', 'info')
-
-  // 用 Image 加载（浏览器缓存），再 canvas 导出
-  const img = new Image()
-  img.crossOrigin = 'anonymous'
-  img.onload = () => {
-    try {
-      const canvas = document.createElement('canvas')
-      canvas.width = img.naturalWidth
-      canvas.height = img.naturalHeight
-      const ctx = canvas.getContext('2d')!
-      ctx.drawImage(img, 0, 0)
-      canvas.toBlob((blob) => {
-        if (!blob) { showToast('保存失败', 'error'); return }
-        const a = document.createElement('a')
-        a.href = URL.createObjectURL(blob)
-        a.download = `wallpaper_${Date.now()}.jpg`
-        a.click()
-        URL.revokeObjectURL(a.href)
-        showToast('背景图已保存 ✨', 'success')
-      }, 'image/jpeg', 0.95)
-    } catch {
-      // canvas 被污染（跨域），回退到后端代理
-      const proxyUrl = `/api/proxy/image?url=${encodeURIComponent(imgUrl)}`
-      fetch(proxyUrl)
-        .then(r => r.blob())
-        .then(blob => {
-          const a = document.createElement('a')
-          a.href = URL.createObjectURL(blob)
-          a.download = `wallpaper_${Date.now()}.jpg`
-          a.click()
-          URL.revokeObjectURL(a.href)
-          showToast('背景图已保存 ✨', 'success')
-        })
-        .catch(() => showToast('保存失败', 'error'))
-    }
-  }
-  img.onerror = () => {
-    // 直接用后端代理
-    const proxyUrl = `/api/proxy/image?url=${encodeURIComponent(imgUrl)}`
-    fetch(proxyUrl)
-      .then(r => r.blob())
-      .then(blob => {
-        const a = document.createElement('a')
-        a.href = URL.createObjectURL(blob)
-        a.download = `wallpaper_${Date.now()}.jpg`
-        a.click()
-        URL.revokeObjectURL(a.href)
-        showToast('背景图已保存 ✨', 'success')
-      })
-      .catch(() => showToast('保存失败', 'error'))
-  }
-  img.src = imgUrl
-}
-// 识别背景图角色
-const bgIdentifying = ref(false)
-async function identifyBgCharacter() {
-  const url = carousel.currentBgUrl.value
-  if (!url) { showToast('暂无背景图', 'warning'); return }
-  if (bgIdentifying.value) return
-  bgIdentifying.value = true
-  showToast('🔍 正在识别角色...', 'info')
-  try {
-    const { data } = await api.post('/api/chat', {
-      message: `请识别这张图片中的动漫角色。图片地址：${url}\n\n请告诉我：\n1. 角色名称\n2. 出自哪部作品\n3. 简短介绍\n如果无法识别，就描述图片里的内容。`,
-      sessionId: 'bg-identify-' + Date.now()
-    })
-    const reply = data?.reply || data?.data?.reply || '识别失败'
-    // 通过看板娘气泡显示结果
-    const tips = document.getElementById('waifu-tips')
-    if (tips) {
-      tips.innerHTML = reply.length > 200 ? reply.slice(0, 200) + '...' : reply
-      tips.classList.add('waifu-tips-active')
-      setTimeout(() => { tips.classList.remove('waifu-tips-active') }, 15000)
-    } else {
-      showToast(reply.length > 100 ? reply.slice(0, 100) + '...' : reply, 'info')
-    }
-  } catch (e) {
-    showToast('识别失败，请稍后再试', 'error')
-  } finally {
-    bgIdentifying.value = false
-  }
-}
-
-// 全局禁止右键菜单（搜索框 input/textarea 除外）
-function onGlobalContextMenu(e: MouseEvent) {
-  const target = e.target as HTMLElement
-  const tag = target.tagName.toLowerCase()
-  if (tag === 'input' || tag === 'textarea') return
-  e.preventDefault()
 }
 
 // [#10] 全局键盘快捷键
@@ -315,12 +215,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
 onMounted(() => {
   appStore.initThemeListener()
   fetchAnnouncement()
-  document.addEventListener('contextmenu', onGlobalContextMenu)
   document.addEventListener('keydown', onGlobalKeydown)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('contextmenu', onGlobalContextMenu)
   document.removeEventListener('keydown', onGlobalKeydown)
 })
 </script>
@@ -506,11 +404,13 @@ onUnmounted(() => {
 }
 
 // [#4] 移动端适配 — 侧边按钮缩小、位置调整
-@media (max-width: 768px) {
+@media (max-width: 880px) {
   .side-buttons {
     right: 8px;
-    bottom: 100px; // 避免与底部搜索栏重叠
-    gap: 10px;
+    top: calc(var(--nav-height) + 40px);
+    bottom: auto;
+    flex-direction: row;
+    gap: 6px;
   }
   .side-btn {
     width: 36px;
@@ -524,6 +424,16 @@ onUnmounted(() => {
   }
 }
 
+@media (max-width: 880px) and (max-height: 680px) {
+  .side-buttons {
+    top: 12px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    z-index: 1001;
+  }
+  .side-btn--avatar, .side-btn--pink { display: none; }
+}
 // [#7] Live2D 模型切换淡入淡出过渡
 #waifu {
   transition: opacity 0.4s ease;

@@ -14,11 +14,12 @@ module.exports = function createAuthRoutes({ loginSessions }) {
     try {
       const response = await axios.get(
         'https://passport.bilibili.com/x/passport-login/web/qrcode/generate',
-        { headers: { ...BILIBILI_HEADERS, 'Referer': 'https://www.bilibili.com/' } }
+        { timeout: 10000, headers: { ...BILIBILI_HEADERS, 'Referer': 'https://www.bilibili.com/' } }
       )
       if (response.data.code === 0) {
         const { url, qrcode_key } = response.data.data
-        const qrcodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}`
+        const qrcodeUrl = await require('qrcode').toDataURL(url, { width: 200, margin: 2 })
+        res.set('Cache-Control', 'no-store')
         res.json({ success: true, qrcodeUrl, qrcodeKey: qrcode_key })
       } else {
         throw new Error(response.data.message || '获取二维码失败')
@@ -39,8 +40,8 @@ module.exports = function createAuthRoutes({ loginSessions }) {
       if (!key) return res.status(400).json({ success: false, error: '缺少 qrcode_key' })
 
       const response = await axios.get(
-        `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${key}`,
-        { headers: { ...BILIBILI_HEADERS } }
+        `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(key)}`,
+        { timeout: 10000, headers: { ...BILIBILI_HEADERS } }
       )
 
       const data = response.data.data
@@ -54,20 +55,16 @@ module.exports = function createAuthRoutes({ loginSessions }) {
       switch (data.code) {
         case 0: {
           status = 'confirmed'
-          console.log('[QR] 确认登录, url:', data.url?.substring(0, 80) + '...')
           const urlParams = new URLSearchParams(data.url.split('?')[1])
-          const sessdata = decodeURIComponent(urlParams.get('SESSDATA') || '')
+          const sessdata = urlParams.get('SESSDATA')
           const biliJct = urlParams.get('bili_jct')
           const dedeUserId = urlParams.get('DedeUserID')
-          console.log('[QR] SESSDATA:', sessdata ? `${sessdata.substring(0, 10)}...` : 'NULL')
-          console.log('[QR] bili_jct:', biliJct ? `${biliJct.substring(0, 10)}...` : 'NULL')
-          console.log('[QR] DedeUserID:', dedeUserId)
-
           if (sessdata) {
             const cookies = { SESSDATA: sessdata, bili_jct: biliJct, DedeUserID: dedeUserId }
 
             try {
               const userRes = await axios.get('https://api.bilibili.com/x/web-interface/nav', {
+                timeout: 10000,
                 headers: {
                   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                   'Cookie': `SESSDATA=${sessdata}; bili_jct=${biliJct}; DedeUserID=${dedeUserId}`,
@@ -81,23 +78,21 @@ module.exports = function createAuthRoutes({ loginSessions }) {
                 isVip = u.vipStatus === 1
                 const vipTypeMap = { 0: '', 1: '月度大会员', 2: '年度大会员' }
                 vipLabel = vipTypeMap[u.vipType] || (isVip ? '大会员' : '')
-                console.log('[QR] 登录成功:', u.uname, isVip ? `(${vipLabel})` : '')
               }
             } catch (e) {
               console.error('[QR] 获取用户信息失败:', e.message)
             }
 
-            const sessionId = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+            const sessionId = require('node:crypto').randomBytes(32).toString('hex')
             loginSessions.set(sessionId, { cookies, userInfo, isVip, vipLabel, createdAt: Date.now() })
             res.cookie('bili_session', sessionId, {
-              httpOnly: true,
+              httpOnly: true, secure: req.secure,
               maxAge: 7 * 24 * 60 * 60 * 1000,
               path: '/',
               sameSite: 'lax',
             })
-            console.log('[QR] session 已创建:', sessionId.substring(0, 20) + '...')
           } else {
-            console.error('[QR] SESSDATA 为空！无法建立会话')
+            throw new Error('登录信息缺失，请刷新二维码重试')
           }
           break
         }

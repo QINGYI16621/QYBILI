@@ -93,8 +93,9 @@ module.exports = function createUserRoutes({ loginSessions }) {
 
       const apiRes = await axios.get(
         `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${req.params.id}&pn=${page}&ps=20&order=mtime`,
-        { headers }
+        { headers, timeout: 10000 }
       )
+      if (apiRes.data?.code !== 0) return res.status(502).json({ success: false, error: apiRes.data?.message || '无法读取收藏夹' })
       const medias = apiRes.data?.data?.medias || []
       const total = apiRes.data?.data?.info?.media_count || 0
 

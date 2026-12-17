@@ -8,17 +8,17 @@
 class ProgressTracker {
   constructor() {
     this._map = new Map()
-    // 每 60 秒清理 5 分钟前的过期条目
+    // 每 60 秒清理 过期条目，已完成的记录和文件同时过期
     this._cleanupTimer = setInterval(() => {
       const now = Date.now()
       for (const [taskId, data] of this._map.entries()) {
-        if (now - data.updatedAt > 5 * 60 * 1000) this._map.delete(taskId)
+        if (now - data.updatedAt > (data.status === 'completed' ? 30 : 60) * 60 * 1000) this._map.delete(taskId)
       }
-    }, 60000)
+    }, 60000).unref()
   }
 
   update(taskId, data) {
-    this._map.set(taskId, { ...data, updatedAt: Date.now() })
+    this.set(taskId, data)
   }
 
   get(taskId) {
@@ -26,6 +26,7 @@ class ProgressTracker {
   }
 
   set(taskId, data) {
+    if (['completed', 'error', 'cancelled'].includes(this.get(taskId)?.status)) return
     this._map.set(taskId, { ...data, updatedAt: Date.now() })
   }
 

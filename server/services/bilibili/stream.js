@@ -175,7 +175,7 @@ module.exports = {
    * 流式转换并下载（带超时和错误处理）
    */
   async streamWithFormat(url, res, filename, type, format) {
-      const timestamp = Date.now();
+      const timestamp = require('node:crypto').randomUUID();
       const tempFile = path.join(this.downloadDir, `${timestamp}_temp.${type === 'audio' ? 'm4a' : 'm4s'}`);
       const outputFile = path.join(this.downloadDir, `${timestamp}_output.${format}`);
 

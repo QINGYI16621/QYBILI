@@ -94,7 +94,8 @@ router.use('/model', async (req, res) => {
     const parts = req.path.slice(1).split('/')
     const source = parts[0]
     const rest = parts.slice(1).join('/')
-    if (!source || !rest) return res.status(400).json({ error: 'Invalid path' })
+    if (!['evrstr', 'fghrsh'].includes(source) || !rest ||
+        parts.slice(1).some(p => !p || p === '.' || p === '..' || /[\\:%\x00]/.test(p))) return res.status(400).json({ error: 'Invalid path' })
 
     const ext = rest.split('.').pop()?.toLowerCase()
     const contentType = CONTENT_TYPES[ext] || 'application/octet-stream'
@@ -153,7 +154,7 @@ router.use('/model', async (req, res) => {
 // 缓存管理：清除全部缓存
 router.delete('/cache', (req, res) => {
   const { password } = req.query
-  if (password !== process.env.ADMIN_PWD) {
+  if (!process.env.ADMIN_PWD || password !== process.env.ADMIN_PWD) {
     return res.status(403).json({ success: false, error: '权限不足' })
   }
   try {

@@ -33,7 +33,7 @@ export const useAppStore = defineStore('app', {
     },
     qualityLabel(): string {
       const map: Record<number, string> = {
-        120: '4K', 116: '1080P高帧率', 112: '1080P高帧率',
+        120: '4K', 116: '1080P高帧率', 112: '1080P+',
         80: '1080P', 64: '720P', 32: '480P', 16: '360P',
       }
       return map[this.quality] || '1080P'

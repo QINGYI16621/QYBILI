@@ -290,6 +290,7 @@ class MultiPlatformService {
                 }
 
                 for (const video of data.list.vlist) {
+                    if (results.length >= 200) break;
                     results.push({
                         title: video.title,
                         author: video.author,
@@ -298,6 +299,7 @@ class MultiPlatformService {
                         bvid: video.bvid,
                         url: `https://www.bilibili.com/video/${video.bvid}`,
                         platform: 'B站',
+                        views: video.play, pubdate: video.created,
                         playCount: video.play,
                         created: video.created
                     });

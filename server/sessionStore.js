@@ -62,7 +62,7 @@ class SessionStore {
   _saveNow() {
     try {
       const obj = Object.fromEntries(this._map)
-      fs.writeFile(SESSION_FILE, JSON.stringify(obj, null, 2), 'utf-8', (err) => {
+      fs.writeFile(SESSION_FILE, JSON.stringify(obj, null, 2), { encoding: 'utf8', mode: 0o600 }, (err) => {
         if (err) console.error('[Session] 持久化失败:', err.message)
       })
     } catch (e) {
@@ -72,12 +72,17 @@ class SessionStore {
 
   /** @returns {boolean} */
   has(key) {
-    return this._map.has(key)
+    return this.get(key) !== undefined
   }
 
   /** @returns {object|undefined} */
   get(key) {
-    return this._map.get(key)
+    const value = this._map.get(key)
+    if (value && (!Number.isFinite(value.createdAt) || Date.now() - value.createdAt >= SESSION_MAX_AGE)) {
+      this.delete(key)
+      return undefined
+    }
+    return value
   }
 
   /** 设置并自动持久化（异步） */

@@ -2,7 +2,7 @@
  * BilibiliService 子模块 - resolver
  * 方法通过 Object.assign 混入到 BilibiliService.prototype
  */
-const axios = require('axios');
+const { resolveInput } = require('../../helpers/videoInput');
 const ytdlpService = require('../ytdlpService');
 
 
@@ -64,39 +64,10 @@ module.exports = {
   },
 
   /**
-   * 解析短链为真实地址（支持 b23.tv / bili22.cn / bili2233.cn / bili23.cn / btv）
+   * 解析短链为真实地址（支持 b23.tv / bili22.cn / bili2233.cn / bili23.cn / bili33.cn / bili34.cn）
    */
   async resolveShortUrl(url) {
-      const normalized = this.extractFirstUrl(url);
-      if (!normalized) return url;
-
-      const needResolve = /(b23\.tv|bili22\.cn|bili2233\.cn|bili23\.cn|btv)/i;
-      if (!needResolve.test(normalized)) return normalized;
-
-      // axios 默认跟随重定向，取最终跳转地址
-      try {
-          const resp = await axios.get(normalized, {
-              maxRedirects: 5,
-              timeout: 8000,
-              validateStatus: (s) => s >= 200 && s < 400 // 允许 3xx
-          });
-          const finalUrl = resp?.request?.res?.responseUrl || resp?.request?._currentUrl;
-          if (finalUrl) return finalUrl;
-      } catch (e) {
-          // 再尝试一次 HEAD 获取 Location
-          try {
-              const headResp = await axios.head(normalized, {
-                  maxRedirects: 0,
-                  timeout: 5000,
-                  validateStatus: (s) => s >= 200 && s < 400
-              });
-              const loc = headResp.headers?.location;
-              if (loc) return loc.startsWith('http') ? loc : `https:${loc}`;
-          } catch (e2) {
-              // ignore
-          }
-      }
-      return url;
+      return resolveInput(url);
   },
 
   /**

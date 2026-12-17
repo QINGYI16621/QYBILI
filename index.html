@@ -4,18 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#FB7299" />
-    <meta name="description" content="B站视频去水印下载助手 — 支持批量解析、收藏夹处理、多画质下载" />
+    <meta name="description" content="B站视频解析助手 — 支持批量解析、收藏夹处理、多画质下载" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
     <title>QYBILI</title>
   </head>
   <body>
     <!-- APlayer 全局音乐播放器 -->
-    <link rel="preload" href="https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.css"></noscript>
+
     <style>
       /* ============================================================
          APlayer 浮动音乐面板
@@ -221,9 +216,17 @@
       }
       /* 整体容器调整 */
       #waifu {
-        z-index: 998 !important;
+        z-index: 3 !important;
       }
       /* 只在画布容器裁剪超大模型，不裁剪气泡 */
+      #waifu-tool svg, #waifu-toggle svg { width: 25px; height: 25px; }
+      @media (max-width: 1023px) {
+        #waifu, #waifu-toggle, #waifu-chat-box { display: none !important; }
+      }
+      @media (min-width: 1024px) {
+        #waifu { transform-origin: bottom left; scale: clamp(0.5, calc((100vw - 750px) / 600px), 1); }
+        #waifu-chat-box { left: 16px !important; }
+      }
       #waifu-canvas {
         overflow: hidden !important;
       }
@@ -238,10 +241,8 @@
     </style>
     <script>
       (function(){
-        var base = 'https://fastly.jsdelivr.net/npm/live2d-widgets@1.0.0-rc.6/dist/';
-        var link = document.createElement('link');
-        link.rel = 'stylesheet'; link.href = base + 'waifu.css';
-        document.head.appendChild(link);
+        if (window.matchMedia('(max-width: 1023px)').matches) return;
+        var base = '/vendor/live2d/';
         var script = document.createElement('script');
         script.type = 'module'; script.src = base + 'waifu-tips.js';
         script.onload = function() {
@@ -262,13 +263,13 @@
     </script>
 
     <!-- APlayer（自建网易云 API，每日轮换 50 首） -->
-    <script src="https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.js" defer></script>
+    <script vite-ignore src="/vendor/player/APlayer.min.js" defer></script>
     <script>
       document.addEventListener('DOMContentLoaded', function() {
         fetch('/api/meting')
           .then(function(r) { return r.json(); })
           .then(function(songs) {
-            if (!songs || !songs.length) { console.warn('[Music] 歌单为空'); return; }
+            if (typeof APlayer === 'undefined' || !songs || !songs.length) { console.warn('[Music] 歌单为空'); return; }
 
             // 按日期哈希，每天轮换 50 首
             var today = new Date();

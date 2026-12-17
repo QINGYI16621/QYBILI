@@ -48,11 +48,7 @@ function writeDayLog(date, data) {
 }
 
 function getClientIP(req) {
-  return req.headers['x-forwarded-for']?.split(',')[0]?.trim()
-    || req.headers['x-real-ip']
-    || req.connection?.remoteAddress
-    || req.ip
-    || 'unknown'
+  return req.ip || req.socket?.remoteAddress || 'unknown'
 }
 
 function parseDevice(ua) {
@@ -109,6 +105,8 @@ function accessLogger(loginSessions) {
   // 即使命中 TRACK_PREFIXES，仍跳过这些高频轮询
   const SKIP_EXACT = [
     '/api/bilibili/qrcode/check',
+    '/api/download-progress/',
+    '/api/download-file/',
     '/api/health',
     '/api/announcement',
   ]

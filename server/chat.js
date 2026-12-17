@@ -16,7 +16,7 @@ setInterval(() => {
   for (const [ip, data] of rateLimitMap) {
     if (now > data.resetTime) rateLimitMap.delete(ip)
   }
-}, 120_000)
+}, 120_000).unref()
 
 function checkRateLimit(req, res) {
   const ip = req.ip || req.connection?.remoteAddress || 'unknown'

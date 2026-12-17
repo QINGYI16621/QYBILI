@@ -4,14 +4,30 @@
  */
 const express = require('express')
 const fs = require('fs')
-const path = require('path')
-const os = require('os')
+const { randomUUID } = require('node:crypto')
+const multiPlatformService = require('../services/multiPlatformService')
+const { canonical } = require('../helpers/videoInput')
 const { getSessionCookies } = require('../helpers/bilibili')
 const bilibiliService = require('../services/bilibiliService')
 const ytdlpService = require('../services/ytdlpService')
 
 module.exports = function createDownloadRoutes({ loginSessions, downloadProgress }) {
   const router = express.Router()
+  const files = new Map()
+  router.use(['/bilibili/download-task', '/bilibili/download'], (req, res, next) => {
+    try {
+      const { url, qn = 80, format = 'mp4' } = (req.method === 'GET' ? req.query : req.body) || {}
+      canonical(url)
+      bilibiliService.checkFormat(format)
+      if (!/^[1-9]\d{0,2}$/.test(String(qn))) throw new Error('画质参数有误')
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message })
+    }
+    if (bilibiliService.activeDownloads.size >= 6) {
+      return res.status(429).json({ success: false, error: '服务器正在处理其他下载，请稍后再试' })
+    }
+    next()
+  })
 
   // 视频下载（支持画质选择）
   router.get('/bilibili/download', async (req, res) => {
@@ -20,7 +36,7 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
       if (!url) return res.status(400).json({ success: false, error: '请提供视频链接' })
 
       const cookies = getSessionCookies(req, loginSessions)
-      const taskId = `download_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+      const taskId = randomUUID()
       downloadProgress.set(taskId, { status: 'starting', percent: 0, stage: '准备中...', videoPercent: 0, audioPercent: 0 })
       await bilibiliService.downloadWithQuality(url, parseInt(qn), cookies, res, format, nameFormat, taskId)
     } catch (error) {
@@ -31,6 +47,7 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
 
   // 获取下载进度
   router.get('/download-progress/:taskId', (req, res) => {
+    res.set('Cache-Control', 'no-store')
     const progress = downloadProgress.get(req.params.taskId)
     res.json({ success: true, data: progress || { status: 'unknown', percent: 0 } })
   })
@@ -40,7 +57,6 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
     try {
       const { taskId } = req.params
       const cancelled = bilibiliService.cancelDownload(taskId)
-      downloadProgress.set(taskId, { status: 'cancelled', stage: 'cancelled', percent: 0, message: '下载已取消', updatedAt: Date.now() })
       res.json({ success: true, cancelled })
     } catch (error) {
       res.status(500).json({ success: false, error: error.message })
@@ -54,20 +70,24 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
       if (!url) return res.status(400).json({ success: false, error: '请提供视频链接' })
 
       const cookies = getSessionCookies(req, loginSessions)
-      const taskId = `download_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+      const taskId = randomUUID()
       downloadProgress.set(taskId, { status: 'starting', percent: 0, stage: '准备中...', videoPercent: 0, audioPercent: 0 })
       res.json({ success: true, taskId })
 
       bilibiliService.downloadWithQualityAsync(url, parseInt(qn), cookies, format, nameFormat, taskId)
-        .then((filePath) => {
-          const currentProgress = downloadProgress.get(taskId)
-          if (!currentProgress || currentProgress.status !== 'completed') {
-            downloadProgress.set(taskId, {
-              status: 'completed', percent: 100, stage: '下载完成', filePath,
-              fileName: path.basename(filePath),
-              downloadUrl: `/api/download-file/${encodeURIComponent(path.basename(filePath))}`,
-            })
-          }
+        .then(result => {
+          const fileId = randomUUID()
+          files.set(fileId, result)
+          setTimeout(() => {
+            files.delete(fileId)
+            result.dispose()
+          }, 30 * 60 * 1000).unref()
+          downloadProgress.set(taskId, {
+            status: 'completed', percent: 100, stage: '下载完成',
+            fileName: result.fileName,
+            totalMB: (result.size / 1048576).toFixed(4),
+            downloadUrl: '/api/download-file/' + fileId,
+          })
         })
         .catch((error) => {
           downloadProgress.set(taskId, { status: 'error', percent: 0, stage: '下载失败', error: error.message })
@@ -78,26 +98,13 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
   })
 
   // 下载已完成的文件
-  router.get('/download-file/:filename', (req, res) => {
-    try {
-      const { filename } = req.params
-      const downloadDir = path.join(os.tmpdir(), 'bilibili-downloads')
-      const filePath = path.join(downloadDir, decodeURIComponent(filename))
-      if (!filePath.startsWith(downloadDir)) return res.status(403).json({ success: false, error: '访问被拒绝' })
-      if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, error: '文件不存在或已过期' })
-
-      const stats = fs.statSync(filePath)
-      const ext = path.extname(filename).toLowerCase()
-      const mimeTypes = { '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.flv': 'video/x-flv', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4' }
-      res.setHeader('Content-Type', mimeTypes[ext] || 'application/octet-stream')
-      res.setHeader('Content-Length', stats.size)
-      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`)
-      const fileStream = fs.createReadStream(filePath)
-      fileStream.pipe(res)
-      res.on('finish', () => { setTimeout(() => { try { fs.unlinkSync(filePath) } catch {} }, 300000) })
-    } catch (error) {
-      res.status(500).json({ success: false, error: error.message })
+  router.get('/download-file/:fileId', (req, res) => {
+    const file = files.get(req.params.fileId)
+    if (!file || !fs.existsSync(file.filePath)) {
+      return res.status(404).json({ success: false, error: '文件不存在或已过期' })
     }
+    res.set('Cache-Control', 'private, no-store')
+    res.download(file.filePath, file.fileName)
   })
 
   // 音频下载
@@ -154,6 +161,10 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
       const { url, qn = 80, type = 'video', format } = req.query
       if (!url) return res.status(400).json({ success: false, error: '请提供视频链接' })
       const cookies = getSessionCookies(req, loginSessions)
+      if (!['video', 'audio'].includes(type) ||
+          (format && !(type === 'audio' ? ['m4a', 'mp3', 'aac', 'flac'] : ['m4s', 'mp4', 'webm', 'flv', 'mkv']).includes(format))) {
+        return res.status(400).json({ success: false, error: '流格式不受支持' })
+      }
       const links = await bilibiliService.getDirectLinks(url, parseInt(qn), cookies)
       const targetUrl = type === 'audio' ? links.audioUrl : links.videoUrl
       if (!targetUrl) return res.status(400).json({ success: false, error: `无法获取${type === 'audio' ? '音频' : '视频'}链接` })
@@ -173,7 +184,7 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
   router.get('/bilibili/user-videos', async (req, res) => {
     try {
       const { uid } = req.query
-      if (!uid) return res.status(400).json({ success: false, error: '请提供用户UID' })
+      if (!/^[1-9]\d{0,18}$/.test(uid)) return res.status(400).json({ success: false, error: '请提供用户UID' })
       const cookies = getSessionCookies(req, loginSessions)
       const result = await multiPlatformService.parseBilibiliUserVideos(uid, cookies)
       res.json(result)
@@ -187,9 +198,12 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
     try {
       let { url, format = 'best' } = req.query
       if (!url) return res.status(400).json({ success: false, error: '请提供视频链接' })
-      const isBilibili = url.includes('bilibili.com') || url.includes('b23.tv')
+      let isBilibili = false
+      try { canonical(url); isBilibili = true } catch { /* 其他平台只交给外部工具 */ }
+      if (!isBilibili && !/^https?:\/\//i.test(url)) return res.status(400).json({ success: false, error: '链接无效' })
       if (isBilibili) {
-        try { await bilibiliService.downloadAndMerge(url, res); return } catch { /* fallback to yt-dlp */ }
+        await bilibiliService.downloadWithQuality(url, 80, getSessionCookies(req, loginSessions), res)
+        return
       }
       const check = await ytdlpService.checkAvailable()
       if (!check.available) return res.status(503).json({ success: false, error: '服务器未配置此下载功能' })

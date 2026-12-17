@@ -68,15 +68,22 @@ const imgLoaded = ref(false)
 const status = ref<'loading' | 'waiting' | 'scanned' | 'expired' | 'error'>('loading')
 const errorMsg = ref('')
 
-watch(() => props.visible, async (v) => { v ? await refreshQR() : authStore.stopQRPolling() })
+let requestNumber = 0
+watch(() => props.visible, v => {
+  if (v) void refreshQR()
+  else { ++requestNumber; authStore.stopQRPolling() }
+})
 
 async function refreshQR() {
+  const current = ++requestNumber
+  authStore.stopQRPolling()
   status.value = 'loading'
   qrcodeUrl.value = ''
   imgLoaded.value = false
   errorMsg.value = ''
   try {
     const d = await authStore.getQRCode()
+    if (!props.visible || requestNumber !== current) return
     qrcodeUrl.value = d.qrcodeUrl
     status.value = 'waiting'
     authStore.startQRPolling(d.qrcodeKey, {
@@ -85,7 +92,7 @@ async function refreshQR() {
       onExpired: () => { status.value = 'expired' },
     })
   } catch (err: unknown) {
-    console.error('[LoginModal] 二维码获取失败:', err)
+    if (!props.visible || requestNumber !== current) return
     status.value = 'error'
     // 精确区分错误类型
     const e = err as { message?: string; code?: string; response?: { status: number } }

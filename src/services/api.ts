@@ -6,7 +6,7 @@ import axios from 'axios'
 import type { ApiResponse } from '@/types/api'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || window.location.origin,
+  baseURL: import.meta.env.VITE_API_BASE_URL || globalThis.location?.origin || '/',
   timeout: 30000,
   withCredentials: true,
   headers: {
@@ -47,7 +47,7 @@ api.interceptors.response.use(
         502: '网关错误',
         503: '服务暂不可用',
       }
-      error.message = messages[status] || `请求失败 (${status})`
+      error.message = error.response.data?.error || messages[status] || `请求失败 (${status})`
     } else if (error.code === 'ECONNABORTED') {
       error.message = '请求超时，请检查网络'
     } else {

@@ -41,7 +41,7 @@ router.get('/announcement', (req, res) => {
 // 管理接口：新增通告
 router.post('/admin/announcement', (req, res) => {
   const { password, title, content, enabled } = req.body
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   const all = readAnnouncements()
@@ -60,7 +60,7 @@ router.post('/admin/announcement', (req, res) => {
 // 管理接口：编辑通告（标题/内容/启用状态）
 router.put('/admin/announcement/:id', (req, res) => {
   const { password, title, content, enabled } = req.body
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   const all = readAnnouncements()
@@ -81,7 +81,7 @@ router.put('/admin/announcement/:id', (req, res) => {
 // 管理接口：切换通告启用状态（快捷接口）
 router.patch('/admin/announcement/:id/toggle', (req, res) => {
   const { password } = req.body
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   const all = readAnnouncements()
@@ -99,7 +99,7 @@ router.patch('/admin/announcement/:id/toggle', (req, res) => {
 // 管理接口：删除通告
 router.delete('/admin/announcement/:id', (req, res) => {
   const { password } = req.query
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   let all = readAnnouncements()
@@ -111,7 +111,7 @@ router.delete('/admin/announcement/:id', (req, res) => {
 // 管理接口：获取全部通告（保持数组原始顺序 = 自定义排序）
 router.get('/admin/announcements', (req, res) => {
   const { password } = req.query
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   const all = readAnnouncements()
@@ -121,7 +121,7 @@ router.get('/admin/announcements', (req, res) => {
 // 管理接口：重排通告顺序（上移/下移）
 router.patch('/admin/announcements/reorder', (req, res) => {
   const { password, id, direction } = req.body
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: 'wrong password' })
   }
   const all = readAnnouncements()
@@ -142,7 +142,7 @@ router.patch('/admin/announcements/reorder', (req, res) => {
 // 看板数据 API
 router.get('/admin/stats', (req, res) => {
   const { password, date, range } = req.query
-  if (password !== ADMIN_PASSWORD) {
+  if (!ADMIN_PASSWORD || password !== ADMIN_PASSWORD) {
     return res.status(403).json({ success: false, error: '密码错误' })
   }
   const { getStats, getRangeStats } = require('../analytics')
