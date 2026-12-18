@@ -5,24 +5,56 @@
 const axios = require('axios')
 const { BILIBILI_HEADERS, getAuthHeaders } = require('../helpers/bilibili')
 
-/**
- * 获取视频字幕列表
- */
+const bilibili = require('./bilibiliService')
+
+// 缓存只随当前登录会话生存。空结果不缓存，字幕正文不落盘。
+const bySession = new WeakMap()
+
 async function getSubtitleList(bvid, cid, cookies) {
-  const headers = cookies ? getAuthHeaders(cookies) : { ...BILIBILI_HEADERS }
+  const session = cookies?.SESSDATA ? cookies : null
+  const key = JSON.stringify([bvid, cid])
+  const cached = session && bySession.get(session)?.get(key)
+  if (cached && cached.expires > Date.now()) return cached.list
 
-  const res = await axios.get(`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`, {
-    headers, timeout: 10000,
-  })
+  const headers = session ? getAuthHeaders(session) : { ...BILIBILI_HEADERS }
+  let received = false
+  for (const signed of session ? [true, false] : [false]) {
+    try {
+      const path = signed ? 'wbi/v2' : 'v2'
+      const params = signed ? await bilibili.encWbi({ bvid, cid }, session) : { bvid, cid }
+      const { data } = await axios.get('https://api.bilibili.com/x/player/' + path, {
+        params, headers, timeout: 8000
+      })
+      const subtitles = data?.data?.subtitle?.subtitles
+      if (data?.code !== 0 || !Array.isArray(subtitles)) continue
+      received = true
+      const list = subtitles.filter(s => s.subtitle_url && s.lan).map(s => ({
+        lan: s.lan,
+        lanDoc: s.lan_doc,
+        url: s.subtitle_url.startsWith('//') ? 'https:' + s.subtitle_url : s.subtitle_url,
+        isAi: s.lan.startsWith('ai-'),
+      }))
+      if (!list.length) continue
+      if (session) {
+        const cache = bySession.get(session) || new Map()
+        if (cache.size >= 50) cache.delete(cache.keys().next().value)
+        cache.set(key, { list, expires: Date.now() + 60000 })
+        bySession.set(session, cache)
+      }
+      return list
+    } catch {
+      // 登录后允许再查一次普通播放器接口。
+    }
+  }
+  if (!received) throw new Error('B 站暂时无法提供字幕列表')
+  return []
+}
 
-  if (res.data?.code !== 0) throw new Error('B 站暂时无法提供字幕列表')
-  const subtitles = res.data?.data?.subtitle?.subtitles || []
-  return subtitles.filter(s => s.subtitle_url && s.lan).map(s => ({
-    lan: s.lan,
-    lanDoc: s.lan_doc,
-    url: s.subtitle_url?.startsWith('//') ? `https:${s.subtitle_url}` : s.subtitle_url,
-    isAi: s.lan?.startsWith('ai-'),
-  }))
+function selectTrack(list, lan) {
+  return list.find(s => s.lan === lan)
+    || list.find(s => s.lan === 'zh-CN' || s.lan === 'ai-zh')
+    || list.find(s => s.lan.startsWith('zh'))
+    || list[0]
 }
 
 /**
@@ -65,4 +97,4 @@ function formatSrtTime(seconds) {
 function pad(n) { return String(n).padStart(2, '0') }
 function pad3(n) { return String(n).padStart(3, '0') }
 
-module.exports = { getSubtitleList, downloadAsSrt }
+module.exports = { getSubtitleList, selectTrack, downloadAsSrt }

@@ -56,21 +56,10 @@ module.exports = function createVideoRoutes({ loginSessions }) {
       const { bvid, cid } = req.query
       if (!bvid || !cid) return res.status(400).json({ success: false, error: '缺少 bvid 或 cid' })
 
-      const loginCookies = getSessionCookies(req, loginSessions)
-      const headers = loginCookies ? getAuthHeaders(loginCookies) : { ...BILIBILI_HEADERS }
-
-      const playerRes = await axios.get(`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`, { headers, timeout: 10000 })
-      const subtitles = playerRes.data?.data?.subtitle?.subtitles
-      if (!subtitles || subtitles.length === 0) {
-        return res.json({ success: true, text: '' })
-      }
-
-      let targetSub = subtitles.find(s => s.lan === 'zh-CN' || s.lan === 'ai-zh')
-        || subtitles.find(s => s.lan.startsWith('zh'))
-        || subtitles[0]
-
-      let subUrl = targetSub.subtitle_url
-      if (subUrl.startsWith('//')) subUrl = 'https:' + subUrl
+      const list = await subtitleService.getSubtitleList(bvid, cid, getSessionCookies(req, loginSessions))
+      const targetSub = subtitleService.selectTrack(list)
+      if (!targetSub) return res.json({ success: true, text: '' })
+      const subUrl = targetSub.url
 
       const subRes = await axios.get(subUrl, { headers: BILIBILI_HEADERS, timeout: 10000 })
       const body = subRes.data?.body || subRes.data
@@ -124,12 +113,7 @@ module.exports = function createVideoRoutes({ loginSessions }) {
       const list = await subtitleService.getSubtitleList(bvid, cid, cookies)
       if (list.length === 0) return res.status(404).json({ success: false, error: '该视频没有字幕' })
 
-      // 选择目标语言
-      let target = list.find(s => s.lan === lan)
-        || list.find(s => s.lan === 'zh-CN' || s.lan === 'ai-zh')
-        || list.find(s => s.lan.startsWith('zh'))
-        || list[0]
-
+      const target = subtitleService.selectTrack(list, lan)
       const srtContent = await subtitleService.downloadAsSrt(target.url)
       const filename = `subtitle_${bvid}_${target.lan}.srt`
 

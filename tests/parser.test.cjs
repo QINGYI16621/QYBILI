@@ -242,6 +242,33 @@ test('MD 先转换成季编号，SS 可直接取得同一剧集，空流不虚�
   assert.deepEqual(calls.filter(c => c.url.endsWith('/season')).map(c => c.params), [{ season_id: 42 }, { season_id: 42 }])
 })
 
+test('登录字幕清单为空时尝试备用接口，短期只在同一会话和分集复用有效轨道', async t => {
+  const { getSubtitleList } = require('../server/services/subtitleService')
+  t.mock.method(service, 'encWbi', async params => ({ ...params, w_rid: 'test' }))
+  const first = { SESSDATA: 'test-1' }
+  const second = { SESSDATA: 'test-2' }
+  const calls = []
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  axios.get = async (path, { params, headers }) => {
+    calls.push([path.split('/x/player/')[1], params.cid])
+    const subtitles = headers.Cookie === 'SESSDATA=test-1' && !params.w_rid
+      ? [{ lan: 'ai-zh', subtitle_url: '//example.test/sub' }] : []
+    return { data: { code: 0, data: { subtitle: { subtitles } } } }
+  }
+  const load = (session, cid = 1) => getSubtitleList(info.bvid, cid, session)
+  assert.equal((await load(first))[0].url, 'https://example.test/sub')
+  assert.equal((await load(first))[0].lan, 'ai-zh')
+  assert.deepEqual(calls, [['wbi/v2', 1], ['v2', 1]])
+  assert.deepEqual(await load(second), [])
+  assert.deepEqual(await load(null), [])
+  assert.equal((await load(first, 2)).length, 1)
+  assert.equal(calls.length, 7)
+  now += 61000
+  assert.equal((await load(first)).length, 1)
+  assert.equal(calls.length, 9)
+})
+
 test('无字幕时返回 404，有字幕时生成正确跨分钟的 SRT 时间码', async () => {
   const tracks = []
   axios.get = async path => path.includes('/x/player/v2') ?
