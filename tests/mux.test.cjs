@@ -128,6 +128,25 @@ test('中转按固定范围读取，跨块、头尾跳转和重复读不重复�
   assert.deepEqual(totals, { video: videoBytes.length, audio: audioBytes.length })
 })
 
+test('中转响应意外截断只补齐缺失部分，完整轨道不再传输', options, async t => {
+  const starts = { video: [], audio: [] }
+  t.mock.method(global, 'fetch', async (input, init) => {
+    if (input !== '/api/media-relay') return new Response(null, { status: 403 })
+    const headers = new Headers(init.headers)
+    const track = headers.get('x-qy-track')
+    const file = track === 'video' ? video : audio
+    const from = Number(/^bytes=(\d+)-/.exec(headers.get('range'))[1])
+    starts[track].push(from)
+    const payload = track === 'video' && !from ? file.slice(0, 8192) : file.slice(from)
+    return new Response(payload, { status: 206, headers: {
+      'Content-Range': 'bytes ' + from + '-' + (file.size - 1) + '/' + file.size,
+    } })
+  })
+  const stream = await openMux({ ...plan, relayToken: 'temporary' }, signal(), noop, noop)
+  await new Response(stream).arrayBuffer()
+  assert.deepEqual(starts, { video: [0, 8192], audio: [0] })
+})
+
 test('拿不到分轨、音频文件选错和取消均不生成成功记录', options, async t => {
   const done = []
   const finish = state => done.push(state)

@@ -20,22 +20,43 @@ function relaySource(url: string, fetchFn: typeof fetch) {
   let size = 0
   let failure: unknown
   async function download(pos: number) {
-    const last = Math.min(pos + blockSize, size || Infinity) - 1
-    const response = await fetchFn(url, {
-      signal: controller.signal,
-      headers: { Range: 'bytes=' + pos + '-' + last },
-    })
-    const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '')
-    const total = Number(m?.[3])
-    if (response.status !== 206 || !m || !Number.isSafeInteger(total) || total <= pos ||
-        (size && size !== total) || Number(m[1]) !== pos || Number(m[2]) !== Math.min(last, total - 1)) {
-      await response.body?.cancel()
-      throw new Error('中转分块范围不正确')
+    let data: Uint8Array | undefined
+    let offset = 0
+    for (let attempt = 0; ; attempt++) {
+      const start = pos + offset
+      const last = Math.min(pos + blockSize, size || Infinity) - 1
+      try {
+        const response = await fetchFn(url, {
+          signal: controller.signal,
+          headers: { Range: 'bytes=' + start + '-' + last },
+        })
+        const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '')
+        const total = Number(m?.[3])
+        if (!response.body || response.status !== 206 || !m || !Number.isSafeInteger(total) || total <= start ||
+            (size && size !== total) || Number(m[1]) !== start || Number(m[2]) !== Math.min(last, total - 1)) {
+          await response.body?.cancel()
+          throw new Error('中转分块范围不正确')
+        }
+        size = total
+        data ??= new Uint8Array(Number(m[2]) + 1 - pos)
+        const reader = response.body.getReader()
+        try {
+          while (offset < data.length) {
+            const next = await reader.read()
+            if (next.done) throw new TypeError('中转分块不完整')
+            data.set(next.value, offset)
+            offset += next.value.length
+          }
+        } finally { reader.releaseLock() }
+        return data
+      } catch (error) {
+        // 只续传断线分块的剩余部分。限额、权限、取消、范围错误均不重试。
+        controller.signal.throwIfAborted()
+        if (attempt >= 2 || !(error instanceof TypeError || (error instanceof RelayError && error.status === 502))) throw error
+        await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 400))
+        controller.signal.throwIfAborted()
+      }
     }
-    size = total
-    const data = new Uint8Array(await response.arrayBuffer())
-    if (data.byteLength !== Number(m[2]) + 1 - pos) throw new Error('中转分块不完整')
-    return data
   }
   function block(start: number) {
     controller.signal.throwIfAborted()

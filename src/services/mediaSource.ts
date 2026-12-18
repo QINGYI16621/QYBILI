@@ -7,11 +7,13 @@ export function isMediaUrl(value: string) {
 }
 
 export class RelayError extends Error {
+  readonly status: number
   constructor(status: number) {
     super(status === 509 ? '本月中转额度已用完或不足，仍可使用直连画质'
       : status === 429 ? '中转任务已满，请稍后重试或换直连画质'
       : status === 403 ? '中转凭证无效或已过期，请重新获取'
       : '视频源中转失败，请稍后重试或换直连画质')
+    this.status = status
   }
 }
 
