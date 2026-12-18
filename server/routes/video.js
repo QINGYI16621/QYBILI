@@ -4,7 +4,7 @@
  */
 const express = require('express')
 const axios = require('axios')
-const { BILIBILI_HEADERS, getSessionCookies } = require('../helpers/bilibili')
+const { BILIBILI_HEADERS, getSessionCookies, getAuthHeaders } = require('../helpers/bilibili')
 const subtitleService = require('../services/subtitleService')
 const coverService = require('../services/coverService')
 const interactiveService = require('../services/interactiveService')
@@ -18,12 +18,8 @@ module.exports = function createVideoRoutes({ loginSessions }) {
       const { bvid, cid, up_mid } = req.query
       if (!bvid || !cid) return res.status(400).json({ success: false, error: '缺少 bvid 或 cid' })
 
-      const headers = { ...BILIBILI_HEADERS }
-      const sessionId = req.cookies?.bili_session
-      if (sessionId && loginSessions.has(sessionId)) {
-        const cookies = loginSessions.get(sessionId).cookies
-        headers['Cookie'] = `SESSDATA=${cookies.SESSDATA}; bili_jct=${cookies.bili_jct}; DedeUserID=${cookies.DedeUserID}`
-      }
+      const loginCookies = getSessionCookies(req, loginSessions)
+      const headers = loginCookies ? getAuthHeaders(loginCookies) : { ...BILIBILI_HEADERS }
 
       let url = `https://api.bilibili.com/x/web-interface/view/conclusion/get?bvid=${bvid}&cid=${cid}`
       if (up_mid) url += `&up_mid=${up_mid}`
@@ -60,12 +56,8 @@ module.exports = function createVideoRoutes({ loginSessions }) {
       const { bvid, cid } = req.query
       if (!bvid || !cid) return res.status(400).json({ success: false, error: '缺少 bvid 或 cid' })
 
-      const headers = { ...BILIBILI_HEADERS }
-      const sessionId = req.cookies?.bili_session
-      if (sessionId && loginSessions.has(sessionId)) {
-        const cookies = loginSessions.get(sessionId).cookies
-        headers['Cookie'] = `SESSDATA=${cookies.SESSDATA}; bili_jct=${cookies.bili_jct}; DedeUserID=${cookies.DedeUserID}`
-      }
+      const loginCookies = getSessionCookies(req, loginSessions)
+      const headers = loginCookies ? getAuthHeaders(loginCookies) : { ...BILIBILI_HEADERS }
 
       const playerRes = await axios.get(`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`, { headers, timeout: 10000 })
       const subtitles = playerRes.data?.data?.subtitle?.subtitles
@@ -80,7 +72,7 @@ module.exports = function createVideoRoutes({ loginSessions }) {
       let subUrl = targetSub.subtitle_url
       if (subUrl.startsWith('//')) subUrl = 'https:' + subUrl
 
-      const subRes = await axios.get(subUrl, { headers, timeout: 10000 })
+      const subRes = await axios.get(subUrl, { headers: BILIBILI_HEADERS, timeout: 10000 })
       const body = subRes.data?.body || subRes.data
       if (!Array.isArray(body)) return res.json({ success: true, text: '' })
 

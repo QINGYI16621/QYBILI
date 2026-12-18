@@ -13,7 +13,7 @@
             <!-- ========== 紧凑用户卡片 ========== -->
             <div v-if="authStore.userInfo" class="up-card">
               <div class="up-card__top">
-                <img :src="authStore.userInfo.avatar" class="up-card__avatar" referrerpolicy="no-referrer" />
+                <img v-if="authStore.userInfo.avatar" :src="authStore.userInfo.avatar" class="up-card__avatar" referrerpolicy="no-referrer" />
                 <div class="up-card__info">
                   <span class="up-card__name">{{ authStore.userInfo.name }}</span>
                   <span :class="['up-card__vip', { active: authStore.isVip }]">
@@ -158,7 +158,6 @@ const showLogin = ref(false)
 function onLoginSuccess() {
   showLogin.value = false
   toast?.('登录成功 🎉', 'success')
-  loadSubmissions(1)
 }
 
 // --- Tab ---
@@ -354,7 +353,7 @@ function parseVideo(bvid: string) {
 watch(() => authStore.profilePanelOpen, (open) => {
   if (open && authStore.isLoggedIn && !subList.value.length) loadSubmissions(1)
   if (!open) exitBatchMode()
-})
+}, { immediate: true })
 </script>
 
 <style lang="scss" scoped>

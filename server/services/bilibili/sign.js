@@ -234,13 +234,12 @@ module.exports = {
       // 始终使用 baseCookie 包含 buvid3/buvid4 等风控必需字段
       let fullCookie = this.baseCookie;
 
-      // 追加登录信息
-      if (this.envCookies?.SESSDATA) {
-          fullCookie += `; SESSDATA=${this.envCookies.SESSDATA}`;
-          if (this.envCookies.bili_jct) fullCookie += `; bili_jct=${this.envCookies.bili_jct}`;
-          if (this.envCookies.DedeUserID) fullCookie += `; DedeUserID=${this.envCookies.DedeUserID}`;
-      } else if (cookies) {
-          fullCookie += `; ${this.formatCookies(cookies)}`;
+      // 空的同名 Cookie 可能先被读取。使用扫码账号时也不能再混入环境账号。
+      if (cookies?.SESSDATA || this.envCookies?.SESSDATA) {
+          fullCookie = fullCookie.split('; ').filter(part =>
+              !/^(SESSDATA|bili_jct|DedeUserID|DedeUserID__ckMd5)=/.test(part)
+          ).join('; ');
+          fullCookie += `; ${this.getEffectiveCookie(cookies?.SESSDATA ? cookies : null)}`;
       }
 
       // 追加 bili_ticket

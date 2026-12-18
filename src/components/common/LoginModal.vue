@@ -25,7 +25,7 @@
                 :text="status === 'loading' ? '正在获取二维码...' : '正在加载二维码，请稍后...'"
               />
               <!-- 错误态 -->
-              <div v-else-if="status === 'error'" class="qr-error">
+              <div v-else-if="status === 'error'" class="qr-error" role="alert">
                 <i class="fas fa-exclamation-circle"></i>
                 <span>{{ errorMsg }}</span>
               </div>
@@ -34,15 +34,15 @@
                 <i class="fas fa-redo"></i> 已过期，点击刷新
               </div>
               <!-- 已扫码 -->
-              <div v-if="status === 'scanned'" class="qr-scanned">
-                <i class="fas fa-check-circle"></i> 已扫码，请确认
+              <div v-if="status === 'scanned' || status === 'verifying'" class="qr-scanned" role="status">
+                <i class="fas fa-check-circle"></i> {{ status === 'scanned' ? '已扫码，请在手机上确认' : '已确认，正在同步登录状态' }}
               </div>
             </div>
             <!-- 错误时显示重试按钮 -->
             <button v-if="status === 'error'" class="retry-qr-btn" @click="refreshQR">
               <i class="fas fa-redo"></i> 重新获取二维码
             </button>
-            <p class="modal__hint">使用<strong>哔哩哔哩 APP</strong>扫描二维码</p>
+            <p v-if="status === 'waiting'" class="modal__hint">使用<strong>哔哩哔哩 APP</strong>扫描二维码</p>
             <p class="modal__sub">登录后可使用大会员画质</p>
           </div>
         </div>
@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 
@@ -65,13 +65,18 @@ const emit = defineEmits<{
 const authStore = useAuthStore()
 const qrcodeUrl = ref('')
 const imgLoaded = ref(false)
-const status = ref<'loading' | 'waiting' | 'scanned' | 'expired' | 'error'>('loading')
+const status = ref<'loading' | 'waiting' | 'scanned' | 'verifying' | 'expired' | 'error'>('loading')
 const errorMsg = ref('')
 
 let requestNumber = 0
 watch(() => props.visible, v => {
   if (v) void refreshQR()
   else { ++requestNumber; authStore.stopQRPolling() }
+})
+
+onBeforeUnmount(() => {
+  ++requestNumber
+  if (props.visible) authStore.stopQRPolling()
 })
 
 async function refreshQR() {
@@ -88,6 +93,8 @@ async function refreshQR() {
     status.value = 'waiting'
     authStore.startQRPolling(d.qrcodeKey, {
       onScanned: () => { status.value = 'scanned' },
+      onVerifying: () => { status.value = 'verifying' },
+      onError: message => { status.value = 'error'; errorMsg.value = message },
       onConfirmed: () => { emit('loginSuccess'); close() },
       onExpired: () => { status.value = 'expired' },
     })
@@ -165,7 +172,7 @@ function close() { authStore.stopQRPolling(); emit('update:visible', false) }
   padding: var(--spacing-md);
   text-align: center;
   i { font-size: 2rem; color: var(--color-danger); }
-  span { font-size: var(--font-size-xs); color: var(--color-text-secondary); line-height: 1.4; }
+  span { font-size: var(--font-size-xs); color: #374151; line-height: 1.4; }
 }
 
 .retry-qr-btn {

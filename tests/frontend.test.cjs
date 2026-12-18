@@ -2,7 +2,7 @@ const { before, after, beforeEach, afterEach, test } = require('node:test')
 const assert = require('node:assert/strict')
 const { setImmediate: flush } = require('node:timers/promises')
 
-let vite, pinia, api, useDownloadStore, useVideoStore
+let vite, pinia, api, useDownloadStore, useVideoStore, useAuthStore
 before(async () => {
   const { createServer } = await import('vite')
   pinia = await import('pinia')
@@ -10,6 +10,7 @@ before(async () => {
   api = (await vite.ssrLoadModule('/src/services/api.ts')).default
   useDownloadStore = (await vite.ssrLoadModule('/src/stores/download.ts')).useDownloadStore
   useVideoStore = (await vite.ssrLoadModule('/src/stores/video.ts')).useVideoStore
+  useAuthStore = (await vite.ssrLoadModule('/src/stores/auth.ts')).useAuthStore
 })
 after(async () => { await vite?.close() })
 beforeEach(() => { pinia.setActivePinia(pinia.createPinia()) })
@@ -91,4 +92,131 @@ test('收藏夹读取内容并清除上一次结果，UP 主列表取 videos 字
   assert.equal(store.batchResults[0].author, 'UP主')
   await store.smartParse('UID:12345')
   assert.equal(store.batchResults[0].title, '投稿')
+})
+
+function loginFlow(t, get) {
+  const store = useAuthStore()
+  const events = []
+  const timers = []
+  t.mock.method(global, 'setInterval', fn => timers.push(fn))
+  t.mock.method(global, 'clearInterval', () => {})
+  t.mock.method(api, 'get', get)
+  const start = () => {
+    store.startQRPolling('test', {
+      onScanned: () => events.push('scanned'),
+      onVerifying: () => events.push('verifying'),
+      onConfirmed: () => events.push('confirmed'),
+      onExpired: () => events.push('expired'),
+      onError: message => events.push(message),
+    })
+    return timers.at(-1)
+  }
+  return { store, events, start }
+}
+const loggedIn = { success: true, isLoggedIn: true, isVip: true, vipLabel: '年度大会员',
+  userInfo: { name: '本地测试用户', mid: 1234, avatar: '' } }
+const guest = { success: true, isLoggedIn: false }
+const statusPath = '/api/bilibili/status'
+
+test('确认后读取浏览器会话，旧的未登录响应不能覆盖登录结果', async t => {
+  let late, polls = 0, checks = 0
+  const { store, events, start } = loginFlow(t, async path => {
+    if (path === statusPath) {
+      if (++checks === 1) return new Promise(resolve => { late = resolve })
+      return { data: loggedIn }
+    }
+    return { data: { status: ++polls === 1 ? 'scanned' : 'confirmed', userInfo: loggedIn.userInfo } }
+  })
+  const initial = store.checkStatus()
+  const tick = start()
+  await tick()
+  assert.equal(store.isLoggedIn, false)
+  await tick()
+  await tick()
+  late({ data: guest })
+  await initial
+  assert.deepEqual(events, ['scanned', 'verifying', 'confirmed'])
+  assert.equal(checks, 2)
+  assert.equal(polls, 2)
+  assert.equal(store.userInfo.name, loggedIn.userInfo.name)
+  assert.equal(store.isVip, true)
+  assert.equal(store.qrCheckInterval, null)
+})
+
+test('登录凭据缺失只报一次，不能再查已消费的二维码', async t => {
+  let count = 0
+  const message = '手机已确认，但未取得登录凭据，请重新扫码'
+  const { start, events, store } = loginFlow(t, async () => {
+    if (++count > 1) return { data: { status: 'expired' } }
+    throw { response: { data: { retryable: false, error: message } } }
+  })
+  const tick = start()
+  await tick()
+  await tick()
+  assert.equal(store.isLoggedIn, false)
+  assert.equal(count, 1)
+  assert.deepEqual(events, [message])
+})
+
+test('确认后状态接口短暂断网只重试本机会话，不重复请求二维码', async t => {
+  let checks = 0, polls = 0
+  const { start, events, store } = loginFlow(t, async path => {
+    if (path !== statusPath) {
+      polls++
+      return { data: { status: 'confirmed' } }
+    }
+    if (++checks === 1) throw new Error('timeout')
+    return { data: loggedIn }
+  })
+  const tick = start()
+  await tick()
+  assert.equal(store.isLoggedIn, false)
+  await tick()
+  assert.deepEqual(events, ['verifying', 'confirmed'])
+  assert.equal(polls, 1)
+  assert.equal(checks, 2)
+})
+
+test('被拦截的会话不能显示登录成功', async t => {
+  const { start, store, events } = loginFlow(t, async path =>
+    ({ data: path === statusPath ? guest : { status: 'confirmed' } }))
+  await start()()
+  assert.match(events[1], /Cookie/)
+  assert.equal(store.isLoggedIn, false)
+  assert.equal(store.qrCheckInterval, null)
+})
+
+test('若已保存会话，即使确认响应丢失也不会误报过期', async t => {
+  let current = guest
+  const { start, store, events } = loginFlow(t, async path =>
+    ({ data: path === statusPath ? current : { status: 'expired' } }))
+  await start()()
+  assert.deepEqual(events, ['expired'])
+  current = loggedIn
+  await start()()
+  assert.deepEqual(events, ['expired', 'confirmed'])
+  assert.equal(store.isLoggedIn, true)
+})
+
+test('关闭弹窗后丢弃延迟返回的状态，退出后清空用户资料', async t => {
+  let finish
+  const { start, store, events } = loginFlow(t, async path => {
+    if (path === statusPath) return new Promise(resolve => { finish = resolve })
+    return { data: { status: 'confirmed' } }
+  })
+  const tick = start()
+  const pending = tick()
+  await flush()
+  store.stopQRPolling()
+  finish({ data: loggedIn })
+  await pending
+  assert.deepEqual(events, ['verifying'])
+  assert.equal(store.isLoggedIn, false)
+  store.applyStatus(loggedIn)
+  store.userDetail = { coins: 5 }
+  t.mock.method(api, 'post', async () => ({}))
+  await store.logout()
+  assert.equal(store.userDetail, null)
+  assert.equal(store.userInfo, null)
+  assert.equal(store.isVip, false)
 })

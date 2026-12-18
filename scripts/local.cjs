@@ -9,7 +9,7 @@ process.env.TRUST_PROXY = '0'
 process.env.PATH = path.join(root, 'runtime') + path.delimiter + process.env.PATH
 // 仅影响本地启动器的子进程，保留已有的代理例外。
 const localDomains = [
-  'localhost', '127.0.0.1', 'bilibili.com', '.bilibili.com', 'b23.tv',
+  'localhost', '127.0.0.1', 'bilibili.com', '.bilibili.com', 'passport.biligame.com', 'b23.tv',
   'bili22.cn', 'bili23.cn', 'bili33.cn', 'bili34.cn', 'bili2233.cn',
   '.hdslb.com', '.biliimg.com', '.bilivideo.com', '.bilivideo.cn'
 ]

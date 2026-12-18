@@ -62,7 +62,7 @@
   <DownloadManager />
 
   <!-- 个人中心侧边栏 -->
-  <UserProfile />
+  <UserProfile :key="authStore.userInfo?.mid ?? 'guest'" />
 
   <!-- 智能看板娘（聊天输入框直接注入 #waifu 容器，不需要独立组件） -->
 

@@ -142,9 +142,12 @@ export function useMascot() {
 
     // ---- 登录 → AI 分析用户画像 ----
     watch(() => authStore.isLoggedIn, async (loggedIn, was) => {
-      if (loggedIn && !was) {
+      // 会话恢复也会触发这个监听器。默认不读取观看历史和收藏用于 AI 画像。
+      if (loggedIn && !was && import.meta.env.VITE_LOGIN_ANALYSIS === '1') {
+        const mid = authStore.userInfo?.mid
         setContext('用户刚刚登录')
         setTimeout(async () => {
+          if (!mid || mid !== authStore.userInfo?.mid) return
           if (!authStore.userDetail) {
             try { await authStore.fetchUserDetail() } catch { /* ignore */ }
           }
@@ -152,7 +155,9 @@ export function useMascot() {
           const detail = authStore.userDetail
           const isVip = authStore.isVip
           const vipLabel = authStore.vipLabel
+          if (mid !== info?.mid) return
           const behaviorSummary = await fetchProfileAnalysis()
+          if (mid !== authStore.userInfo?.mid) return
 
           let userDesc = `用户「${info?.name || '未知'}」刚刚登录了。\n`
           if (detail) userDesc += `基础信息：Lv${detail.level}，硬币${detail.coins}，获赞${detail.totalLikes}。\n`

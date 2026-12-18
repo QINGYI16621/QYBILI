@@ -13,7 +13,8 @@ const BILIBILI_HEADERS = {
 function getAuthHeaders(cookies) {
   return {
     ...BILIBILI_HEADERS,
-    'Cookie': `SESSDATA=${cookies.SESSDATA}; bili_jct=${cookies.bili_jct}; DedeUserID=${cookies.DedeUserID}`,
+    'Cookie': ['SESSDATA', 'bili_jct', 'DedeUserID']
+      .filter(name => cookies[name]).map(name => `${name}=${cookies[name]}`).join('; '),
   }
 }
 

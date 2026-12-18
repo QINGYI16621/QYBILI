@@ -139,12 +139,18 @@ function onScroll() {
   isScrolled.value = window.scrollY > 10
 }
 
+function syncVisibleSession() {
+  if (document.visibilityState === 'visible') void authStore.checkStatus()
+}
+
 onMounted(() => {
-  authStore.checkStatus()
+  void authStore.checkStatus()
+  document.addEventListener('visibilitychange', syncVisibleSession)
   window.addEventListener('scroll', onScroll, { passive: true })
 })
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', syncVisibleSession)
   window.removeEventListener('scroll', onScroll)
 })
 
@@ -153,8 +159,12 @@ function onLoginSuccess() {
 }
 
 async function handleLogout() {
-  await authStore.logout()
-  emit('toast', '已退出登录', 'info')
+  try {
+    await authStore.logout()
+    emit('toast', '已退出登录', 'info')
+  } catch {
+    emit('toast', '退出失败，请检查网络后重试', 'error')
+  }
 }
 
 function variantLabel(v: string) {

@@ -144,6 +144,19 @@ test('扫码账号优先于全局配置，登录状态不会串用', () => {
   }
 })
 
+test('投稿请求只包含扫码账号的登录字段，不与空值或环境账号重复', async t => {
+  const previous = service.envCookies
+  t.mock.method(service, 'getBiliTicket', async () => '')
+  try {
+    service.envCookies = { SESSDATA: 'global-test', DedeUserID: '34' }
+    const cookie = await service.getEffectiveCookieWithTicket({ SESSDATA: 'scan%2Ctest', DedeUserID: '12' })
+    assert.deepEqual(cookie.split('; ').filter(s => /^(SESSDATA|DedeUserID|bili_jct)=/.test(s)),
+      ['SESSDATA=scan%2Ctest', 'DedeUserID=12'])
+  } finally {
+    service.envCookies = previous
+  }
+})
+
 test('格式校验先于创建任务，默认不生成临时文件', async () => {
   const response = await post('/api/bilibili/download-task', { url, format: 'bad' })
   assert.equal(response.status, 400)
