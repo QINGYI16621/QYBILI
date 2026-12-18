@@ -14,7 +14,20 @@
           </div>
 
           <div class="dm-body">
-            <div v-if="!downloadStore.taskList.length" class="dm-empty">
+            <details class="local-mux" @toggle="muxOpen = ($event.target as HTMLDetailsElement).open">
+              <summary>合并本地音视频</summary>
+              <form @submit.prevent="merge">
+                <p>选择同一视频的两条轨道。仅在本机合并，文件不会上传。</p>
+                <label>视频轨 · H.264
+                  <input type="file" required accept=".m4s,.mp4,.m4v,video/mp4" @change="video = selected($event)" />
+                </label>
+                <label>音频轨 · AAC
+                  <input type="file" required accept=".m4s,.m4a,.mp4,audio/mp4" @change="audio = selected($event)" />
+                </label>
+                <button type="submit" :disabled="!video || !audio">合并并保存 MP4</button>
+              </form>
+            </details>
+            <div v-if="!muxOpen && !downloadStore.taskList.length" class="dm-empty">
               <i class="fas fa-inbox"></i>
               <p>暂无下载任务</p>
             </div>
@@ -45,6 +58,8 @@
                   <button v-else-if="task.status === 'completed' && task.browser" class="dm-option" @click="downloadStore.retryTask(task.id)">重新获取</button>
                   <template v-else-if="task.status === 'error' || task.status === 'cancelled'">
                     <button v-if="task.alternativeQn" class="dm-option" @click="downloadStore.retryTask(task.id, task.alternativeQn)">直连 {{ qualityLabel(task.alternativeQn) }}</button>
+                    <button v-if="task.canSaveBlob" class="dm-option" @click="downloadStore.retryTask(task.id, undefined, false, { compatible: true })">兼容保存</button>
+                    <button v-if="task.canTryMux && task.status === 'error'" class="dm-option" @click="downloadStore.retryTask(task.id, undefined, false, { separate: true })">尝试浏览器合并</button>
                     <button v-if="task.canMerge && task.status === 'error'" class="dm-option" @click="downloadStore.retryTask(task.id, undefined, true)">本机合并</button>
                     <i :class="task.status === 'error' ? 'fas fa-exclamation-circle s-err' : 'fas fa-ban s-cancel'"></i>
                     <button class="dm-retry" @click="downloadStore.retryTask(task.id)" title="重试">
@@ -72,12 +87,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDownloadStore } from '@/stores/download'
 import { QUALITY_MAP } from '@/types/video'
 const authStore = useAuthStore()
 const downloadStore = useDownloadStore()
+const video = ref<File>()
+const audio = ref<File>()
+const muxOpen = ref(false)
+const selected = (event: Event) => (event.target as HTMLInputElement).files?.[0]
+function resetFiles() {
+  video.value = audio.value = undefined
+  muxOpen.value = false
+}
+watch(() => downloadStore.panelOpen, open => { if (!open) resetFiles() })
+function merge(event: Event) {
+  if (!video.value || !audio.value) return
+  const form = event.target as HTMLFormElement
+  const name = video.value.name.replace(/\.[^.]+$/, '') + '_合并.mp4'
+  void downloadStore.createTask('', name, 0, 'mp4', false, { files: [video.value, audio.value] })
+  form.reset()
+  form.closest('details')?.removeAttribute('open')
+  resetFiles()
+}
 const pendingCount = computed(() => downloadStore.pendingCount)
 function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
 </script>
@@ -165,6 +198,21 @@ function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
 
 .dm-body { flex: 1; overflow-y: auto; padding: var(--spacing-sm); }
 
+.local-mux {
+  margin-bottom: var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  summary { padding: 12px; cursor: pointer; color: var(--color-text-primary); }
+  form { display: grid; gap: 12px; padding: 0 12px 12px; }
+  p { color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.65; }
+  label { min-width: 0; display: grid; gap: 5px; }
+  input { width: 100%; min-width: 0; color: var(--color-text-secondary); }
+  input::file-selector-button { border: 0; background: var(--color-bg-input); color: var(--color-text-primary); cursor: pointer; padding: 9px; border-radius: var(--radius-sm); }
+  button { @include btn-reset; padding: 11px; color: white; background: var(--color-primary); border-radius: var(--radius-sm); }
+  button:disabled { opacity: .55; cursor: default; }
+}
+
 .dm-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: var(--spacing-3xl); color: var(--color-text-secondary);
@@ -182,7 +230,7 @@ function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
 
   &__name { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); @include text-ellipsis; }
   &__info { font-size: var(--font-size-xs); color: var(--color-text-secondary); display: flex; justify-content: space-between; }
-  &__status { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+  &__status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; }
   &--completed { border-color: rgba(46, 213, 115, 0.25); }
   &--error { border-color: rgba(255, 71, 87, 0.25); }
 }

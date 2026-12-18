@@ -372,6 +372,48 @@ test('网站模式只返回播放器的完整 MP4 地址，关闭旧中转与落
   assert.ok(paths.every(([path]) => path.startsWith('https://api.bilibili.com/')))
 })
 
+test('网页优先完整直链，缺档时仅返回同画质全长 H.264 + AAC，保留手选低画质', async t => {
+  app.locals.desktop = false
+  t.after(() => { app.locals.desktop = true })
+  const origin = 'https://media.bilivideo.com/'
+  let quality = 80
+  const video = { id: 80, codecs: 'avc1.640032', base_url: origin + 'v', backup_url: [origin + 'b', 'https://localhost/private'] }
+  const audio = { codecs: 'mp4a.40.2', baseUrl: origin + 'a', bandwidth: 192000 }
+  const dash = { video: [{ ...video, codecs: 'hev1', base_url: origin + 'unsupported' }, video],
+    audio: [{ ...audio, baseUrl: origin + 'low', bandwidth: 64000 }, audio], duration: 7 }
+  let tracks = { dash, timelength: 7000 }
+  let lookups = 0
+  axios.get = async (path, config) => {
+    assert.ok(path.startsWith('https://api.bilibili.com/'))
+    if (path.endsWith('/view')) return { data: { code: 0, data: info } }
+    if (config.params.platform === 'html5') return { data: { code: 0, data: {
+      quality, timelength: 7000, durl: [{ length: 7000, size: 2000, url: origin + 'full' }]
+    } } }
+    lookups++
+    return { data: { code: 0, data: tracks } }
+  }
+  const get = async (browserMux = true) => (await (await post('/api/bilibili/local-download',
+    { url: url + '?p=2', qn: 80, format: 'mp4', browserMux })).json()).data
+  assert.equal((await get()).mode, 'direct')
+  assert.equal(lookups, 0)
+  assert.equal((await get('only')).mode, 'mux')
+  quality = 64
+  const result = await get()
+  assert.equal(result.mode, 'mux')
+  assert.equal(result.qn, 80)
+  assert.equal(result.duration, 7)
+  assert.equal(result.alternativeQn, 64)
+  assert.deepEqual(result.video, [origin + 'v', origin + 'b'])
+  assert.deepEqual(result.audio, [origin + 'a'])
+  for (const invalid of [{ is_drm: true }, { is_preview: true }, { dash: { ...dash, duration: 3 } },
+    { dash: { ...dash, audio: [] } }, { dash: { ...dash, video: [{ ...video, id: 64 }] } },
+    { dash: { ...dash, video: [{ ...video, codecs: 'av01' }] } }]) {
+    tracks = { dash, timelength: 7000, ...invalid }
+    assert.deepEqual(await get(), { mode: 'alternative', qn: 64 })
+  }
+  assert.equal(service.activeDownloads.size, 0)
+})
+
 test('只有本机启动器可处理 4K 原生任务，转发请求无权启动', async () => {
   const path = '/api/bilibili/local-download'
   const plan = (await (await post(path, { url, qn: 120 })).json()).data

@@ -160,6 +160,8 @@ async function getPlayUrl(epId, cid, qn, cookies) {
   return {
     qualities,
     dash: data.dash || null,
+    timelength: data.timelength, is_preview: data.is_preview || data.isPreview,
+    is_drm: data.is_drm, drm_type: data.drm_type,
     maxQuality: qualities[0]?.qn || 0,
   }
 }

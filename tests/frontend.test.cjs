@@ -194,6 +194,28 @@ test('缺少目标画质先展示可选档位，不主动降级下载', async t 
   assert.equal(save.mock.callCount(), 0)
 })
 
+test('分轨跨域失败保留手选直连档位，不降级、不提交后台任务', async t => {
+  const store = useDownloadStore()
+  const paths = []
+  t.mock.method(api, 'post', async (path, body) => {
+    paths.push([path, body.browserMux])
+    return { data: { data: { mode: 'mux', qn: 80, duration: 10, alternativeQn: 64, fileName: '原画.mp4',
+      video: ['https://example.bilivideo.com/v'], audio: ['https://example.bilivideo.com/a'] } } }
+  })
+  t.mock.method(global, 'fetch', async () => new Response(null, { status: 403 }))
+  const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
+  const id = await store.createTask('av170001', '样本.mp4', 80)
+  for (let i = 0; i < 200 && store.activeCount; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  const task = store.tasks[id]
+  assert.equal(task.status, 'error')
+  assert.match(task.stage, /网页无法读取/)
+  assert.equal(task.alternativeQn, 64)
+  assert.equal(task.qn, 80)
+  assert.equal(store.panelOpen, true)
+  assert.equal(save.mock.callCount(), 0)
+  assert.deepEqual(paths, [['/api/bilibili/local-download', true]])
+})
+
 test('多行解析按完整输入去重，错误输入保留，分批进度正确', async t => {
   const store = useVideoStore()
   const calls = []

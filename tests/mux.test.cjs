@@ -1,0 +1,85 @@
+const { before, after, test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { spawnSync, execFileSync } = require('node:child_process')
+const hasFFmpeg = spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0
+const ffmpeg = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-nostdin', ...args], { windowsHide: true })
+const options = { skip: hasFFmpeg ? false : '需要 FFmpeg', timeout: 20000 }
+
+let vite, dir, openMux, video, audio
+before(async () => {
+  const { createServer } = await import('vite')
+  vite = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  ;({ openMux } = await vite.ssrLoadModule('/src/services/mux.ts'))
+  if (!hasFFmpeg) return
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qybili-mux-'))
+  const make = (name, filter, args) => {
+    const file = path.join(dir, name)
+    ffmpeg('-f', 'lavfi', '-i', filter, ...args, '-movflags', '+dash+frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', file)
+    return new File([fs.readFileSync(file)], name)
+  }
+  video = make('video.m4s', 'testsrc2=size=640x360:rate=25:duration=3', ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '2'])
+  audio = make('audio.m4s', 'sine=frequency=440:sample_rate=48000:duration=3', ['-c:a', 'aac'])
+})
+after(async () => {
+  if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  await vite?.close()
+})
+const signal = () => new AbortController().signal
+const noop = () => {}
+const url = 'https://test.bilivideo.com/'
+const plan = { mode: 'mux', video: [url + 'blocked', url + 'v'], audio: [url + 'a'], duration: 3, fileName: 'out.mp4', qn: 80 }
+
+test('浏览器合并本地分轨不请求网络，输出包含全部画面和可解码的非静音 AAC', options, async t => {
+  const calls = t.mock.method(global, 'fetch', () => { throw new Error('unexpected network') })
+  const ends = []
+  const { attachmentHeaders } = await vite.ssrLoadModule('/src/services/mp4Stream.ts')
+  assert.equal(attachmentHeaders(plan)['Content-Length'], undefined)
+  const stream = await openMux({ mode: 'files', files: [video, audio] }, signal(), noop, (...args) => ends.push(args))
+  const buffer = Buffer.from(await new Response(stream).arrayBuffer())
+  assert.deepEqual(ends, [['done', undefined, buffer.length]])
+  assert.equal(calls.mock.callCount(), 0)
+  const file = path.join(dir, 'out.mp4')
+  fs.writeFileSync(file, buffer)
+  const frames = ffmpeg('-i', file, '-map', '0:v', '-f', 'framemd5', '-').toString().split('\n').filter(line => line.startsWith('0,'))
+  assert.equal(frames.length, 75)
+  const pcm = ffmpeg('-i', file, '-map', '0:a', '-f', 's16le', '-')
+  assert.ok(pcm.length >= 3 * 48000 * 2 && pcm.some(value => value !== 0))
+})
+
+test('网页读取跨域分轨，主地址 403 时用备用地址，跳过非 CDN 地址且不带凭据', options, async t => {
+  const calls = []
+  t.mock.method(global, 'fetch', async (input, init) => {
+    const request = new Request(input, init)
+    calls.push([request.url, request.credentials, request.redirect, request.referrerPolicy])
+    if (request.url.endsWith('blocked')) return new Response(null, { status: 403 })
+    const file = request.url.endsWith('v') ? video : audio
+    const range = request.headers.get('range')
+    const start = range ? Number(range.split('=')[1].split('-')[0]) : 0
+    return new Response(file.slice(start), { status: 206, headers: {
+      'Content-Length': String(file.size - start), 'Content-Range': 'bytes ' + start + '-' + (file.size - 1) + '/' + file.size,
+    } })
+  })
+  const body = await openMux({ ...plan, video: ['https://localhost/private', ...plan.video] }, signal(), noop, noop)
+  assert.ok((await new Response(body).arrayBuffer()).byteLength > video.size)
+  assert.deepEqual(new Set(calls.map(c => c[0])), new Set([...plan.video, ...plan.audio]))
+  for (const call of calls) assert.deepEqual(call.slice(1), ['omit', 'error', 'no-referrer'])
+  const short = await openMux({ ...plan, duration: 100 }, signal(), noop, noop)
+  await assert.rejects(new Response(short).arrayBuffer(), /时长/)
+})
+
+test('拿不到分轨、音频文件选错和取消均不生成成功记录', options, async t => {
+  const done = []
+  const finish = state => done.push(state)
+  t.mock.method(global, 'fetch', async () => new Response(null, { status: 403 }))
+  await assert.rejects(openMux(plan, signal(), noop, finish), /网页无法读取/)
+  await assert.rejects(openMux({ mode: 'files', files: [video, video] }, signal(), noop, finish), /AAC/)
+  const local = { mode: 'files', files: [video, audio] }
+  const stream = await openMux(local, signal(), noop, finish)
+  await stream.cancel()
+  const limited = await openMux(local, signal(), noop, finish, 128)
+  await assert.rejects(new Response(limited).arrayBuffer(), /256 MB/)
+  assert.deepEqual(done, ['cancelled', 'error'])
+})

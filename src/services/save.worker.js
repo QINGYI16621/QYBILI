@@ -1,3 +1,4 @@
+import { openMux } from './mux'
 import { attachmentHeaders, openMp4 } from './mp4Stream'
 
 // 只接收同源页面的一次性下载任务。媒体地址留在内存中，不写入导航 URL 或缓存。
@@ -6,8 +7,13 @@ self.addEventListener('install', event => event.waitUntil(self.skipWaiting()))
 self.addEventListener('message', event => {
   const port = event.ports[0]
   const plan = event.data?.plan
-  if (!port || event.origin !== self.location.origin || !Array.isArray(plan?.urls) ||
-      !Number.isSafeInteger(plan.size) || plan.size <= 0 || typeof plan.fileName !== 'string') return
+  if (!port || event.origin !== self.location.origin || typeof plan?.fileName !== 'string') return
+  const valid = (plan.mode === 'direct' && Array.isArray(plan.urls) && Number.isSafeInteger(plan.size) && plan.size > 0)
+    || (plan.mode === 'mux' && Array.isArray(plan.video) && Array.isArray(plan.audio)
+        && [plan.video, plan.audio].every(list => list.length && list.every(url => typeof url === 'string'))
+        && Number.isFinite(plan.duration) && plan.duration > 0)
+    || (plan.mode === 'files' && Array.isArray(plan.files) && plan.files.length === 2 && plan.files.every(f => f instanceof Blob))
+  if (!valid) return
   const path = new URL(crypto.randomUUID(), self.registration.scope).pathname
   const controller = new AbortController()
   const timer = setTimeout(() => {
@@ -41,14 +47,14 @@ self.addEventListener('fetch', event => {
   port.postMessage({ state: 'claimed' })
   let resolve
   event.waitUntil(new Promise(done => { resolve = done }))
-  const finish = (state, message) => {
-    port.postMessage({ state, message })
+  const finish = (state, message, bytes) => {
+    port.postMessage({ state, message, bytes })
     port.close()
     resolve()
   }
   event.respondWith((async () => {
     try {
-      const stream = await openMp4(plan, controller.signal, () => {}, finish)
+      const stream = await (plan.mode === 'direct' ? openMp4 : openMux)(plan, controller.signal, () => {}, finish)
       port.postMessage({ state: 'streaming' })
       return new Response(stream, { headers: attachmentHeaders(plan) })
     } catch (err) {

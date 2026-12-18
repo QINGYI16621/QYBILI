@@ -1,11 +1,13 @@
+import type { MuxPlan } from './mux'
 import api from './api'
 import { openMp4, type Direct } from './mp4Stream'
 import workerScript from './save.worker.js?worker&url'
 
-type Plan = Direct | { mode: 'native' } | { mode: 'alternative'; qn: number }
+type BrowserPlan = Direct | MuxPlan
+type Plan = Direct | Extract<MuxPlan, { mode: 'mux' }> | { mode: 'native' } | { mode: 'alternative'; qn: number }
 
-export async function requestDownload(url: string, qn: number, format: string, nameFormat: string, signal?: AbortSignal): Promise<Plan> {
-  const result = await api.post('/api/bilibili/local-download', { url, qn, format, nameFormat }, { signal })
+export async function requestDownload(url: string, qn: number, format: string, nameFormat: string, signal?: AbortSignal, separate = false): Promise<Plan> {
+  const result = await api.post('/api/bilibili/local-download', { url, qn, format, nameFormat, browserMux: separate ? 'only' : true }, { signal })
   return result.data.data
 }
 
@@ -37,13 +39,13 @@ async function activeWorker() {
 }
 
 // 返回 false 只表示浏览器尚未接手。已发起的下载失败或被取消时禁止自动重复保存。
-export async function saveInBrowser(plan: Direct, signal: AbortSignal, started: () => void): Promise<boolean> {
+export async function saveInBrowser(plan: BrowserPlan, signal: AbortSignal, started: () => void): Promise<number | false> {
   if (!globalThis.isSecureContext || !globalThis.navigator?.serviceWorker) return false
   const active = await activeWorker().catch(() => null)
   signal.throwIfAborted()
   if (!active) return false
   const { worker, scope } = active
-  return new Promise<boolean>((resolve, reject) => {
+  return new Promise<number | false>((resolve, reject) => {
     const channel = new MessageChannel()
     const port = channel.port1
     const frame = document.createElement('iframe')
@@ -83,7 +85,7 @@ export async function saveInBrowser(plan: Direct, signal: AbortSignal, started: 
           break
         case 'done':
           close()
-          resolve(true)
+          resolve(plan.mode === 'direct' ? plan.size : data.bytes)
           break
         case 'cancelled':
           close()
@@ -96,11 +98,16 @@ export async function saveInBrowser(plan: Direct, signal: AbortSignal, started: 
       }
     }
     // Pinia 内的响应式对象不能直接经 MessageChannel 传送。
-    worker.postMessage({ plan: { urls: [...plan.urls], fileName: plan.fileName, size: plan.size } }, [channel.port2])
+    const copy = plan.mode === 'direct' ? { ...plan, urls: [...plan.urls] }
+      : plan.mode === 'files' ? { ...plan, files: [...plan.files] }
+      : { ...plan, audio: [...plan.audio], video: [...plan.video] }
+    worker.postMessage({ plan: copy }, [channel.port2])
   })
 }
 
-export async function receiveMp4(plan: Direct, signal: AbortSignal, report: (bytes: number) => void): Promise<Blob> {
-  const stream = await openMp4(plan, signal, report, () => {})
+export async function receiveMp4(plan: BrowserPlan, signal: AbortSignal, report: (bytes: number) => void): Promise<Blob> {
+  const stream = plan.mode === 'direct'
+    ? await openMp4(plan, signal, report, () => {})
+    : await (await import('./mux')).openMux(plan, signal, report, () => {}, 256 * 1024 * 1024)
   return new Response(stream, { headers: { 'Content-Type': 'video/mp4' } }).blob()
 }

@@ -36,13 +36,21 @@ async function verifyTracks(size: number, read: ReadHeader) {
   if (!tracks.has('vide') || !tracks.has('soun')) throw new Error('未检测到完整的音视频双轨')
 }
 
-export function attachmentHeaders(plan: Direct) {
+export function isMediaUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      /(^|\.)(bilivideo\.com|bilivideo\.cn|akamaized\.net)$/.test(url.hostname)
+  } catch { return false }
+}
+
+export function attachmentHeaders(plan: { fileName: string; size?: number }) {
   const clean = plan.fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.mp4$/i, '')
   const encoded = encodeURIComponent(clean).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))
   return {
     'Content-Disposition': "attachment; filename=\"video.mp4\"; filename*=UTF-8''" + encoded + '.mp4',
     'Content-Type': 'application/octet-stream',
-    'Content-Length': String(plan.size),
+    ...(plan.size ? { 'Content-Length': String(plan.size) } : {}),
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Embedder-Policy': 'credentialless',
@@ -55,9 +63,7 @@ export async function openMp4(plan: Direct, signal: AbortSignal, report: (bytes:
   let error = '当前网络无法直连视频源'
   for (const url of plan.urls) {
     signal.throwIfAborted()
-    const source = new URL(url)
-    if (source.protocol !== 'https:' || source.username || source.password || source.port ||
-        !/(^|\.)(bilivideo\.com|bilivideo\.cn|akamaized\.net)$/.test(source.hostname)) continue
+    if (!isMediaUrl(url)) continue
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal.addEventListener('abort', abort, { once: true })

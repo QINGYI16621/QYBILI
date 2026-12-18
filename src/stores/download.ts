@@ -9,7 +9,13 @@ import { requestDownload, receiveMp4, saveInBrowser } from '@/services/browserDo
 import { QUALITY_MAP } from '@/types/video'
 import type { DownloadProgress } from '@/types/api'
 
-export interface DownloadTask {
+interface BrowserOptions {
+  files?: [File, File]
+  separate?: boolean
+  compatible?: boolean
+}
+
+export interface DownloadTask extends BrowserOptions {
   id: string
   filename: string
   videoUrl: string
@@ -21,6 +27,8 @@ export interface DownloadTask {
   browser?: boolean
   inBrowser?: boolean
   canMerge?: boolean
+  canTryMux?: boolean
+  canSaveBlob?: boolean
   abort?: AbortController
   release?: () => void
   downloadUrl?: string
@@ -74,7 +82,7 @@ export const useDownloadStore = defineStore('download', {
 
   actions: {
     /** 创建异步下载任务（含并发控制） */
-    async createTask(videoUrl: string, filename: string, qn: number = 80, format: string = 'mp4', native = false) {
+    async createTask(videoUrl: string, filename: string, qn: number = 80, format: string = 'mp4', native = false, options: BrowserOptions = {}) {
       const taskId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 
       // [P3] 并发限制：超过 MAX_CONCURRENT 时排队
@@ -82,7 +90,7 @@ export const useDownloadStore = defineStore('download', {
 
       const task: DownloadTask = {
         id: taskId,
-        filename, native,
+        filename, native, ...options,
         videoUrl,
         qn,
         format,
@@ -108,42 +116,54 @@ export const useDownloadStore = defineStore('download', {
       if (!task) return
 
       task.status = 'starting'
-      task.stage = '正在获取本地下载地址'
+      task.stage = task.files ? '检查本地音视频轨' : '正在获取本地下载地址'
       const controller = new AbortController()
       task.abort = controller
       const { signal } = controller
       try {
         if (!task.native) {
-          const plan = await requestDownload(videoUrl, qn, format, useAppStore().filenameFormat, signal)
+          const plan = task.files
+            ? { mode: 'files' as const, fileName: task.filename, qn: 0 as const, files: task.files }
+            : await requestDownload(videoUrl, qn, format, useAppStore().filenameFormat, signal, task.separate)
           if (signal.aborted) return
           if (plan.mode === 'alternative') {
             task.alternativeQn = plan.qn
-            throw new Error('此画质无法直连，可选择 ' + QUALITY_MAP[plan.qn] + ' 或使用本机版')
+            throw new Error('未取得此画质的完整音视频，可选择直连 ' + QUALITY_MAP[plan.qn] + ' 或使用本机版')
           }
-          if (plan.mode === 'direct') {
+          if (plan.mode === 'direct' || plan.mode === 'mux' || plan.mode === 'files') {
             task.status = 'downloading'
             task.browser = true
-            task.canMerge = plan.desktop
-            task.stage = '准备浏览器下载'
+            task.canMerge = plan.mode === 'direct' && plan.desktop
+            task.canTryMux = plan.mode === 'direct' && !plan.desktop && !task.separate
+            if (plan.mode === 'mux') task.alternativeQn = plan.alternativeQn
+            task.stage = plan.mode === 'direct' ? '准备浏览器下载' : '正在读取音视频轨'
             task.qn = plan.qn
             task.filename = plan.fileName
-            const saved = await saveInBrowser(plan, signal, () => {
+            // 小文件已在本机，直接生成可再次保存的 Blob，兼容限制子框架下载的浏览器。
+            const smallFiles = plan.mode === 'files' && plan.files[0].size + plan.files[1].size <= 128 * 1024 * 1024
+            const saved = smallFiles || task.compatible ? false : await saveInBrowser(plan, signal, () => {
+              task.canSaveBlob = plan.mode !== 'direct' || plan.size <= 256 * 1024 * 1024
               task.inBrowser = true
-              task.stage = '浏览器正在接收，请在下载记录中查看进度'
+              task.stage = plan.mode === 'direct' ? '浏览器正在接收，请在下载记录中查看进度' : '正在浏览器中合并，请在下载记录中查看进度'
             })
             if (signal.aborted) return
             if (saved) {
               task.status = 'completed'
               task.stage = '文件已传给浏览器'
               task.percent = 100
-              this.recordDownloadComplete(plan.size)
+              this.recordDownloadComplete(saved)
               this._processQueue()
               return
             }
+            task.canSaveBlob = false
             task.stage = '当前环境使用网页兼容下载'
             this.panelOpen = true
             const blob = await receiveMp4(plan, signal, bytes => {
               if (signal.aborted) return
+              if (plan.mode !== 'direct') {
+                task.stage = '浏览器合并中 · ' + this.formatSize(bytes)
+                return
+              }
               task.stage = bytes === plan.size ? '检查音视频轨' : '浏览器直连 · ' + this.formatSize(bytes) + ' / ' + this.formatSize(plan.size)
               task.percent = Math.min(99, Math.round(bytes * 100 / plan.size))
             })
@@ -160,7 +180,7 @@ export const useDownloadStore = defineStore('download', {
             this.triggerBrowserDownload(href, task.filename)
             task.status = 'completed'
             task.percent = 100
-            task.stage = '浏览器直连 · 已检查音视频轨并交给浏览器保存'
+            task.stage = plan.mode === 'direct' ? '已检查音视频轨并交给浏览器保存' : '合并完成，已交给浏览器保存'
             this.recordDownloadComplete(blob.size)
             this._processQueue()
             return
@@ -322,7 +342,7 @@ export const useDownloadStore = defineStore('download', {
     },
 
     /** 重试失败/取消的任务 */
-    async retryTask(taskId: string, alternativeQn?: number, native = false) {
+    async retryTask(taskId: string, alternativeQn?: number, native = false, options: BrowserOptions = {}) {
       const task = this.tasks[taskId]
       if (!task || (!['error', 'cancelled'].includes(task.status) && !(task.browser && task.status === 'completed'))) return
 
@@ -331,7 +351,9 @@ export const useDownloadStore = defineStore('download', {
       // 删除旧任务
       task.release?.()
       delete this.tasks[taskId]
-      await this.createTask(videoUrl, filename, alternativeQn ?? qn, format, native)
+      await this.createTask(videoUrl, filename, alternativeQn ?? qn, format, native, {
+        files: task.files, separate: !alternativeQn && task.separate, ...options,
+      })
     },
 
     /** 切换面板显示 */
