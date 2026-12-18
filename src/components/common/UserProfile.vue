@@ -242,7 +242,6 @@ function startBatchDownload(qn: number) {
     void downloadStore.createTask('https://www.bilibili.com/video/' + bvid, sanitize(video?.title || bvid) + '.mp4', qn)
   }
   exitBatchMode()
-  downloadStore.panelOpen = true
   toast?.('已加入本地下载队列，共 ' + selected.length + ' 个视频', 'success')
 }
 

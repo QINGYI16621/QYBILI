@@ -140,7 +140,6 @@ function downloadAll() {
     created++
   }
   if (created > 0) {
-    downloadStore.panelOpen = appStore.format !== 'cover'
     toast?.('已提交 ' + created + ' 个下载任务', 'success')
   }
 }

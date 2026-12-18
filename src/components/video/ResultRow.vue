@@ -133,7 +133,6 @@ function handleDownload() {
   if (fmt === 'cover') { downloadCover(); return }
   downloadStore.createTask(url, fname, actualQn, outputFormat.value)
     .then(id => {
-      downloadStore.panelOpen = true
       const task = downloadStore.tasks[id]
       if (task?.status === 'error') emit('toast', task.stage, 'error')
       else if (task && task.status !== 'cancelled') emit('toast', '下载任务已创建', 'success')
@@ -217,7 +216,7 @@ function handleDownloadPage(p: { page: number; part: string; cid: number }) {
   const qn = appStore.quality
   const fname = title + '.' + outputFormat.value
   downloadStore.createTask(url, fname, qn, outputFormat.value)
-    .then(() => { emit('toast', `P${p.page} 下载任务已创建`, 'success'); downloadStore.panelOpen = true })
+    .then(() => emit('toast', `P${p.page} 下载任务已创建`, 'success'))
     .catch((e: Error) => emit('toast', `P${p.page} 下载失败: ${e.message}`, 'error'))
 }
 
@@ -233,7 +232,6 @@ function handleDownloadAllPages() {
     downloadStore.createTask(url, fname, qn, outputFormat.value).catch((e: Error) => emit('toast', e.message, 'error'))
   }
   emit('toast', `已创建 ${pages.length} 个分P下载任务`, 'success')
-  downloadStore.panelOpen = true
 }
 </script>
 

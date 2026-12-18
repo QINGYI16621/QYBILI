@@ -5,7 +5,7 @@
 import { defineStore } from 'pinia'
 import { useAppStore } from './app'
 import * as bilibiliApi from '@/services/bilibili'
-import { requestDownload, receiveMp4 } from '@/services/browserDownload'
+import { requestDownload, receiveMp4, saveInBrowser } from '@/services/browserDownload'
 import { QUALITY_MAP } from '@/types/video'
 import type { DownloadProgress } from '@/types/api'
 
@@ -19,6 +19,7 @@ export interface DownloadTask {
   alternativeQn?: number
   native?: boolean
   browser?: boolean
+  inBrowser?: boolean
   canMerge?: boolean
   abort?: AbortController
   release?: () => void
@@ -123,9 +124,24 @@ export const useDownloadStore = defineStore('download', {
             task.status = 'downloading'
             task.browser = true
             task.canMerge = plan.desktop
-            task.stage = '浏览器直连中'
+            task.stage = '准备浏览器下载'
             task.qn = plan.qn
             task.filename = plan.fileName
+            const saved = await saveInBrowser(plan, signal, () => {
+              task.inBrowser = true
+              task.stage = '浏览器正在接收，请在下载记录中查看进度'
+            })
+            if (signal.aborted) return
+            if (saved) {
+              task.status = 'completed'
+              task.stage = '文件已传给浏览器'
+              task.percent = 100
+              this.recordDownloadComplete(plan.size)
+              this._processQueue()
+              return
+            }
+            task.stage = '当前环境使用网页兼容下载'
+            this.panelOpen = true
             const blob = await receiveMp4(plan, signal, bytes => {
               if (signal.aborted) return
               task.stage = bytes === plan.size ? '检查音视频轨' : '浏览器直连 · ' + this.formatSize(bytes) + ' / ' + this.formatSize(plan.size)
@@ -152,6 +168,7 @@ export const useDownloadStore = defineStore('download', {
           if (plan.mode !== 'native') throw new Error('本地下载地址无效')
         }
         task.native = true
+        this.panelOpen = true
         task.stage = 'Windows 本机处理中'
         const res = await bilibiliApi.createDownloadTask({
           url: videoUrl,
@@ -169,8 +186,14 @@ export const useDownloadStore = defineStore('download', {
         this.startPolling(taskId, res.taskId)
       } catch (e: unknown) {
         if (signal.aborted || !this.tasks[taskId]) return
-        task.status = 'error'
-        task.stage = e instanceof Error ? e.message : '创建失败'
+        if (e instanceof DOMException && e.name === 'AbortError') {
+          task.status = 'cancelled'
+          task.stage = '浏览器已取消'
+        } else {
+          task.status = 'error'
+          task.stage = e instanceof Error ? e.message : '创建失败'
+          this.panelOpen = true
+        }
         this._processQueue()
       } finally {
         task.abort = undefined

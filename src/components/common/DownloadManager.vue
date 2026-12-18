@@ -29,7 +29,7 @@
                   <span>{{ task.stage }}</span>
                   <span v-if="task.speed" class="dm-speed">{{ task.speed }}</span>
                 </div>
-                <div v-if="['downloading','starting'].includes(task.status)" class="dm-bar">
+                <div v-if="!task.inBrowser && ['downloading','starting'].includes(task.status)" class="dm-bar">
                   <div class="dm-bar__fill" :style="{ width: `${task.percent}%` }"></div>
                   <span class="dm-pct">{{ task.percent }}%</span>
                 </div>
@@ -51,7 +51,7 @@
                       <i class="fas fa-redo-alt"></i>
                     </button>
                   </template>
-                  <button v-else class="dm-cancel" @click="downloadStore.cancelTask(task.id)"><i class="fas fa-times"></i></button>
+                  <button v-else-if="!task.inBrowser" class="dm-cancel" @click="downloadStore.cancelTask(task.id)"><i class="fas fa-times"></i></button>
                 </div>
               </div>
             </TransitionGroup>

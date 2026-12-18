@@ -75,6 +75,68 @@ function sampleMovie(sound = true) {
   const track = type => box('trak', box('mdia', box('hdlr', Buffer.alloc(8), Buffer.from(type))))
   return box('moov', track('vide'), sound ? track('soun') : box('free'))
 }
+test('原生下载先返回文件名、确切大小和首块，末块到达前不标记完成', async t => {
+  const { openMp4, attachmentHeaders } = await vite.ssrLoadModule('/src/services/mp4Stream.ts')
+  const prefix = sampleMovie()
+  const plan = { fileName: '首集 (测试).mp4', size: prefix.length + 3, urls: ['https://example.bilivideo.com/1'] }
+  const headers = attachmentHeaders(plan)
+  assert.equal(headers['Content-Length'], String(plan.size))
+  assert.match(headers['Content-Disposition'], /^attachment;/)
+  assert.ok(headers['Content-Disposition'].endsWith('%28%E6%B5%8B%E8%AF%95%29.mp4'))
+  assert.match(headers['Cache-Control'], /no-store/)
+  const states = []
+  let source
+  t.mock.method(global, 'fetch', async () => new Response(new ReadableStream({
+    start(c) { source = c; c.enqueue(prefix) }
+  })))
+  const body = await openMp4(plan, new AbortController().signal, () => {}, state => states.push(state))
+  const reader = body.getReader()
+  assert.deepEqual((await reader.read()).value, prefix)
+  assert.deepEqual(states, [])
+  source.enqueue(Buffer.from('end'))
+  source.close()
+  assert.equal((await reader.read()).value.toString(), 'end')
+  assert.equal((await reader.read()).done, true)
+  assert.deepEqual(states, ['done'])
+})
+
+test('尾部 moov 只分段查头，浏览器取消会停止 CDN 请求', async t => {
+  const { openMp4 } = await vite.ssrLoadModule('/src/services/mp4Stream.ts')
+  const start = Buffer.alloc(28)
+  const offset = 1024 * 1024
+  start.writeUInt32BE(offset)
+  start.write('mdat', 4)
+  const movie = sampleMovie()
+  const plan = { size: offset + movie.length, urls: ['https://example.bilivideo.com/1'] }
+  const states = [], ranges = []
+  let active
+  t.mock.method(global, 'fetch', async (_, options) => {
+    if (options.headers?.Range) {
+      ranges.push(options.headers.Range)
+      return new Response(movie, { status: 206 })
+    }
+    active = options.signal
+    return new Response(new ReadableStream({ start(c) { c.enqueue(start) } }))
+  })
+  const reader = (await openMp4(plan, new AbortController().signal, () => {}, state => states.push(state))).getReader()
+  assert.deepEqual((await reader.read()).value, start)
+  assert.deepEqual(ranges, ['bytes=' + offset + '-' + (plan.size - 1)])
+  await reader.cancel()
+  assert.equal(active.aborted, true)
+  assert.deepEqual(states, ['cancelled'])
+})
+
+test('原生下载流截断时中止，不虚报传输完成', async t => {
+  const { openMp4 } = await vite.ssrLoadModule('/src/services/mp4Stream.ts')
+  const movie = sampleMovie()
+  const plan = { size: movie.length + 1, urls: ['https://example.bilivideo.com/1'] }
+  const states = []
+  t.mock.method(global, 'fetch', async () => new Response(movie))
+  const stream = await openMp4(plan, new AbortController().signal, () => {}, state => states.push(state))
+  await assert.rejects(new Response(stream).arrayBuffer(), /下载不完整/)
+  assert.deepEqual(states, ['error'])
+})
+
 test('网页任务只请求地址，浏览器拒绝单轨并切换备选地址，按实际大小统计', async t => {
   const store = useDownloadStore()
   const requests = [], urls = []
