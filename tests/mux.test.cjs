@@ -97,6 +97,37 @@ test('仅被拒绝的轨道使用流式中转，音频保持直连，超额时�
   await assert.rejects(start(), /额度/)
 })
 
+test('中转按固定范围读取，跨块、头尾跳转和重复读不重复计费', options, async t => {
+  const file = path.join(dir, 'large.m4s')
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=40:duration=3',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '2',
+    '-movflags', '+dash+frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', file)
+  const videoBytes = fs.readFileSync(file)
+  const audioBytes = Buffer.from(await audio.arrayBuffer())
+  const totals = { video: 0, audio: 0 }
+  const ranges = new Set()
+  t.mock.method(global, 'fetch', async (input, init) => {
+    if (input !== '/api/media-relay') return new Response(null, { status: 403 })
+    const headers = new Headers(init.headers)
+    const track = headers.get('x-qy-track')
+    const range = headers.get('range')
+    const bytes = track === 'video' ? videoBytes : audioBytes
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)
+    const start = Number(from), end = Math.min(Number(to), bytes.length - 1)
+    assert.equal(ranges.has(track + range), false)
+    ranges.add(track + range)
+    assert.ok(end - start < 2 * 1024 ** 2)
+    totals[track] += end + 1 - start
+    return new Response(bytes.subarray(start, end + 1), { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length,
+    } })
+  })
+  const stream = await openMux({ ...plan, relayToken: 'temporary' }, signal(), noop, noop)
+  await new Response(stream).arrayBuffer()
+  assert.ok(videoBytes.length > 2 * 1024 ** 2)
+  assert.deepEqual(totals, { video: videoBytes.length, audio: audioBytes.length })
+})
+
 test('拿不到分轨、音频文件选错和取消均不生成成功记录', options, async t => {
   const done = []
   const finish = state => done.push(state)

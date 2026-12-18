@@ -1,5 +1,5 @@
 import {
-  AppendOnlyStreamTarget, BlobSource, EncodedAudioPacketSource, EncodedPacketSink,
+  AppendOnlyStreamTarget, BlobSource, CustomSource, EncodedAudioPacketSource, EncodedPacketSink,
   EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, UrlSource,
 } from 'mediabunny'
 import { mediaAttempts, RelayError } from './mediaSource'
@@ -10,6 +10,74 @@ export type MuxPlan =
 
 type Finish = (state: 'done' | 'error' | 'cancelled', message?: string, bytes?: number) => void
 const MiB = 1024 * 1024
+
+// 网络预读器在媒体源可随机读取时会多次打开从某个字节到文件尾的请求。
+// 中转按固定块精确请求，每轨保留至多三个块（含尾部索引块），复用尚未结束的同块请求。
+function relaySource(url: string, fetchFn: typeof fetch) {
+  const controller = new AbortController()
+  const blockSize = 2 * MiB
+  const blocks = new Map<number, Promise<Uint8Array>>()
+  let size = 0
+  let failure: unknown
+  async function download(pos: number) {
+    const last = Math.min(pos + blockSize, size || Infinity) - 1
+    const response = await fetchFn(url, {
+      signal: controller.signal,
+      headers: { Range: 'bytes=' + pos + '-' + last },
+    })
+    const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '')
+    const total = Number(m?.[3])
+    if (response.status !== 206 || !m || !Number.isSafeInteger(total) || total <= pos ||
+        (size && size !== total) || Number(m[1]) !== pos || Number(m[2]) !== Math.min(last, total - 1)) {
+      await response.body?.cancel()
+      throw new Error('中转分块范围不正确')
+    }
+    size = total
+    const data = new Uint8Array(await response.arrayBuffer())
+    if (data.byteLength !== Number(m[2]) + 1 - pos) throw new Error('中转分块不完整')
+    return data
+  }
+  function block(start: number) {
+    controller.signal.throwIfAborted()
+    if (failure) throw failure
+    const pos = Math.floor(start / blockSize) * blockSize
+    const pending = blocks.get(pos) || download(pos).catch(error => {
+      failure = error
+      throw error
+    })
+    blocks.delete(pos)
+    blocks.set(pos, pending)
+    if (blocks.size > 3) {
+      for (const candidate of blocks.keys()) {
+        if (candidate + blockSize >= size) continue
+        blocks.delete(candidate)
+        break
+      }
+    }
+    return pending
+  }
+  return new CustomSource({
+    async getSize() {
+      await block(0)
+      return size
+    },
+    async read(start, end) {
+      const bytes = new Uint8Array(end - start)
+      for (let offset = start; offset < end;) {
+        const data = await block(offset)
+        const from = offset % blockSize
+        const length = Math.min(end - offset, data.length - from)
+        bytes.set(data.subarray(from, from + length), offset - start)
+        offset += length
+      }
+      return bytes
+    },
+    prefetchProfile: 'fileSystem',
+    maxCacheSize: 2 * MiB,
+    handleUnhandledError: () => {},
+    dispose() { controller.abort(); blocks.clear() },
+  })
+}
 
 // 两条轨道都能读到首包才开始保存。此后按时间交错复制压缩包，避免整部视频常驻内存。
 export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes: number) => void,
@@ -48,14 +116,14 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
       if (stopped) break
       const options = { maxCacheSize: 8 * MiB, handleUnhandledError: () => {} }
       const source = typeof src === 'string'
-        ? new UrlSource(src, {
+        ? relayed && fetchFn ? relaySource(src, fetchFn) : new UrlSource(src, {
           ...options, parallelism: 1, getRetryDelay: () => null, fetchFn,
           requestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' },
         })
         : new BlobSource(src, options)
       const input = new Input({ formats: [MP4], source })
       inputs.add(input)
-      const timer = setTimeout(() => release(input), 12000)
+      const timer = setTimeout(() => release(input), relayed ? 45000 : 12000)
       try {
         const track = kind === 'video' ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack()
         if (!track || await track.getCodec() !== (kind === 'video' ? 'avc' : 'aac')) throw new Error()
@@ -129,7 +197,8 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
     await output.finalize()
     await writer.close()
   }
-  void run().catch(async () => {
+  void run().catch(async (error: unknown) => {
+    if (error instanceof RelayError) failure = error.message
     await writer.abort(new Error(failure)).catch(() => {})
     await output.cancel().catch(() => {})
   }).finally(stop)

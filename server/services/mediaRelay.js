@@ -87,7 +87,7 @@ function createMediaRelay({ origin, budget, speed = 1024 ** 2, now = Date.now, r
       if (!budget.available()) throw fail(509)
       // 两条 DASH 轨及文件尾部小范围请求共享同一任务槽位和限速。
       if ((active.has(ip) ? active.get(ip) !== ticket : active.size >= 3) ||
-          ticket.streams >= 4 || ticket.calls >= 192) throw fail(429)
+          ticket.streams >= 4 || ticket.calls >= 4096) throw fail(429)
       job = ticket
       active.set(ip, job)
       job.streams++
