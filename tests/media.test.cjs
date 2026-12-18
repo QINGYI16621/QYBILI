@@ -9,6 +9,7 @@ const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const service = require('../server/services/bilibiliService')
 const app = require('../server/index')
+app.locals.desktop = true
 const hasFFmpeg = spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0
 const ffmpeg = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-nostdin', ...args], { windowsHide: true })
 

@@ -42,7 +42,10 @@
                   <button v-if="task.status === 'completed' && task.downloadUrl" class="dm-redownload" @click="downloadStore.triggerBrowserDownload(task.downloadUrl, task.filename)" title="重新下载">
                     <i class="fas fa-download"></i>
                   </button>
+                  <button v-else-if="task.status === 'completed' && task.browser" class="dm-option" @click="downloadStore.retryTask(task.id)">重新获取</button>
                   <template v-else-if="task.status === 'error' || task.status === 'cancelled'">
+                    <button v-if="task.alternativeQn" class="dm-option" @click="downloadStore.retryTask(task.id, task.alternativeQn)">直连 {{ qualityLabel(task.alternativeQn) }}</button>
+                    <button v-if="task.canMerge && task.status === 'error'" class="dm-option" @click="downloadStore.retryTask(task.id, undefined, true)">本机合并</button>
                     <i :class="task.status === 'error' ? 'fas fa-exclamation-circle s-err' : 'fas fa-ban s-cancel'"></i>
                     <button class="dm-retry" @click="downloadStore.retryTask(task.id)" title="重试">
                       <i class="fas fa-redo-alt"></i>
@@ -172,11 +175,12 @@ function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
 
   &__name { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); @include text-ellipsis; }
   &__info { font-size: var(--font-size-xs); color: var(--color-text-secondary); display: flex; justify-content: space-between; }
-  &__status { display: flex; justify-content: flex-end; }
+  &__status { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
   &--completed { border-color: rgba(46, 213, 115, 0.25); }
   &--error { border-color: rgba(255, 71, 87, 0.25); }
 }
 
+.dm-option { @include btn-reset; color: var(--color-blue); font-size: var(--font-size-xs); }
 .dm-speed { color: var(--color-blue); font-weight: var(--font-weight-bold); }
 
 .dm-bar {

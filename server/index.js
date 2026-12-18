@@ -90,6 +90,16 @@ app.use('/vendor/player', express.static(path.dirname(require.resolve('aplayer/d
 app.use('/vendor', (req, res) => res.sendStatus(404))
 app.use(accessLogger(loginSessions))
 
+// 网站部署只提供解析，不对访问者开放媒体中转、转码或文件缓存。
+const { desktopRequest } = require('./services/browserDownload')
+app.use([
+  '/api/bilibili/download', '/api/bilibili/download-task', '/api/bilibili/stream',
+  '/api/download', '/api/download-file', '/api/ytdlp/download'
+], (req, res, next) => {
+  if (desktopRequest(req)) return next()
+  res.status(403).json({ success: false, error: '网站不提供音视频中转，请使用浏览器直连下载' })
+})
+
 // ==================== 路由注册 ====================
 
 // 共享上下文（注入到路由工厂函数）

@@ -49,6 +49,7 @@ module.exports = {
 
   async downloadWithQualityAsync(url, qn = 80, cookies = null, format = 'mp4', nameFormat = 'title', taskId = randomUUID()) {
     checkFormat(format)
+    fs.mkdirSync(this.downloadDir, { recursive: true })
     const folder = fs.mkdtempSync(path.join(this.downloadDir, 'qy-'))
     const video = path.join(folder, 'video.m4s')
     const audio = path.join(folder, 'audio.m4s')

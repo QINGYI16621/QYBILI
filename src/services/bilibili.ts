@@ -103,22 +103,6 @@ export async function getDirectLinks(url: string, qn: number = 80) {
 }
 
 /**
- * 构建下载 URL
- */
-export function buildDownloadUrl(url: string, qn: number = 80, format: string = 'mp4'): string {
-  const base = import.meta.env.VITE_API_BASE_URL || window.location.origin
-  return `${base}/api/bilibili/download?url=${encodeURIComponent(url)}&qn=${qn}&format=${format}`
-}
-
-/**
- * 构建流式下载 URL
- */
-export function buildStreamUrl(url: string, type: 'video' | 'audio', qn: number = 80): string {
-  const base = import.meta.env.VITE_API_BASE_URL || window.location.origin
-  return `${base}/api/bilibili/stream?url=${encodeURIComponent(url)}&qn=${qn}&type=${type}`
-}
-
-/**
  * 构建封面下载 URL
  */
 export function buildCoverUrl(url: string): string {

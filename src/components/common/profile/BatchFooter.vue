@@ -9,9 +9,9 @@
         <option v-for="q in QUALITY_OPTIONS" :key="q.qn" :value="q.qn">{{ q.label }}</option>
       </select>
       <button class="up-batch-footer__cancel" @click="$emit('cancel')">取消</button>
-      <button class="up-batch-footer__start" @click="$emit('start', qn)" :disabled="downloading">
-        <i :class="downloading ? 'fas fa-spinner fa-spin' : 'fas fa-download'"></i>
-        {{ downloading ? progress : '开始下载' }}
+      <button class="up-batch-footer__start" @click="$emit('start', qn)">
+        <i class="fas fa-download"></i>
+        开始下载
       </button>
     </div>
   </Transition>
@@ -26,8 +26,6 @@ const appStore = useAppStore()
 
 defineProps<{
   selectedCount: number
-  downloading: boolean
-  progress: string
 }>()
 
 defineEmits<{

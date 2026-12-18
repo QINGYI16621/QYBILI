@@ -5,6 +5,8 @@
 import { defineStore } from 'pinia'
 import { useAppStore } from './app'
 import * as bilibiliApi from '@/services/bilibili'
+import { requestDownload, receiveMp4 } from '@/services/browserDownload'
+import { QUALITY_MAP } from '@/types/video'
 import type { DownloadProgress } from '@/types/api'
 
 export interface DownloadTask {
@@ -14,6 +16,12 @@ export interface DownloadTask {
   qn: number
   format: string
   backendTaskId?: string
+  alternativeQn?: number
+  native?: boolean
+  browser?: boolean
+  canMerge?: boolean
+  abort?: AbortController
+  release?: () => void
   downloadUrl?: string
   status: 'pending' | 'starting' | 'downloading' | 'completed' | 'error' | 'cancelled' | 'paused'
   percent: number
@@ -65,7 +73,7 @@ export const useDownloadStore = defineStore('download', {
 
   actions: {
     /** 创建异步下载任务（含并发控制） */
-    async createTask(videoUrl: string, filename: string, qn: number = 80, format: string = 'mp4') {
+    async createTask(videoUrl: string, filename: string, qn: number = 80, format: string = 'mp4', native = false) {
       const taskId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 
       // [P3] 并发限制：超过 MAX_CONCURRENT 时排队
@@ -73,7 +81,7 @@ export const useDownloadStore = defineStore('download', {
 
       const task: DownloadTask = {
         id: taskId,
-        filename,
+        filename, native,
         videoUrl,
         qn,
         format,
@@ -89,7 +97,7 @@ export const useDownloadStore = defineStore('download', {
         return taskId
       }
 
-      await this._startTask(taskId, videoUrl, qn, format)
+      void this._startTask(taskId, videoUrl, qn, format)
       return taskId
     },
 
@@ -99,8 +107,52 @@ export const useDownloadStore = defineStore('download', {
       if (!task) return
 
       task.status = 'starting'
-      task.stage = '提交任务中...'
+      task.stage = '正在获取本地下载地址'
+      const controller = new AbortController()
+      task.abort = controller
+      const { signal } = controller
       try {
+        if (!task.native) {
+          const plan = await requestDownload(videoUrl, qn, format, useAppStore().filenameFormat, signal)
+          if (signal.aborted) return
+          if (plan.mode === 'alternative') {
+            task.alternativeQn = plan.qn
+            throw new Error('此画质无法直连，可选择 ' + QUALITY_MAP[plan.qn] + ' 或使用本机版')
+          }
+          if (plan.mode === 'direct') {
+            task.status = 'downloading'
+            task.browser = true
+            task.canMerge = plan.desktop
+            task.stage = '浏览器直连中'
+            task.qn = plan.qn
+            task.filename = plan.fileName
+            const blob = await receiveMp4(plan, signal, bytes => {
+              if (signal.aborted) return
+              task.stage = bytes === plan.size ? '检查音视频轨' : '浏览器直连 · ' + this.formatSize(bytes) + ' / ' + this.formatSize(plan.size)
+              task.percent = Math.min(99, Math.round(bytes * 100 / plan.size))
+            })
+            if (signal.aborted) return
+            const href = URL.createObjectURL(blob)
+            const release = () => {
+              URL.revokeObjectURL(href)
+              task.downloadUrl = undefined
+              task.release = undefined
+            }
+            const expiry = setTimeout(release, 5 * 60 * 1000)
+            task.release = () => { clearTimeout(expiry); release() }
+            task.downloadUrl = href
+            this.triggerBrowserDownload(href, task.filename)
+            task.status = 'completed'
+            task.percent = 100
+            task.stage = '浏览器直连 · 已检查音视频轨并交给浏览器保存'
+            this.recordDownloadComplete(blob.size)
+            this._processQueue()
+            return
+          }
+          if (plan.mode !== 'native') throw new Error('本地下载地址无效')
+        }
+        task.native = true
+        task.stage = 'Windows 本机处理中'
         const res = await bilibiliApi.createDownloadTask({
           url: videoUrl,
           nameFormat: useAppStore().filenameFormat,
@@ -116,10 +168,12 @@ export const useDownloadStore = defineStore('download', {
         task.stage = '任务已创建...'
         this.startPolling(taskId, res.taskId)
       } catch (e: unknown) {
-        if (this.tasks[taskId]?.status !== 'starting') return
+        if (signal.aborted || !this.tasks[taskId]) return
         task.status = 'error'
         task.stage = e instanceof Error ? e.message : '创建失败'
         this._processQueue()
+      } finally {
+        task.abort = undefined
       }
     },
 
@@ -157,7 +211,7 @@ export const useDownloadStore = defineStore('download', {
           } else if (progress.status === 'completed') {
             task.status = 'completed'
             task.percent = 100
-            task.stage = '已完成'
+            task.stage = 'Windows 本机处理完成'
             task.downloadUrl = progress.downloadUrl
             task.filename = progress.fileName || task.filename
             if (progress.qn !== undefined) task.qn = progress.qn ?? 0
@@ -221,6 +275,7 @@ export const useDownloadStore = defineStore('download', {
       }
 
       task.pollingTimer = undefined
+      task.abort?.abort()
       task.status = 'cancelled'
       task.stage = '已取消'
       this._processQueue()
@@ -237,22 +292,23 @@ export const useDownloadStore = defineStore('download', {
     clearFinished() {
       for (const [id, task] of Object.entries(this.tasks)) {
         if (['completed', 'error', 'cancelled'].includes(task.status)) {
+          task.release?.()
           delete this.tasks[id]
         }
       }
     },
 
     /** 重试失败/取消的任务 */
-    async retryTask(taskId: string) {
+    async retryTask(taskId: string, alternativeQn?: number, native = false) {
       const task = this.tasks[taskId]
-      if (!task || !['error', 'cancelled'].includes(task.status)) return
+      if (!task || (!['error', 'cancelled'].includes(task.status) && !(task.browser && task.status === 'completed'))) return
 
       // 保存原任务参数
       const { videoUrl, filename, qn, format } = task
       // 删除旧任务
+      task.release?.()
       delete this.tasks[taskId]
-      // 重新创建（保留原始画质和格式）
-      await this.createTask(videoUrl, filename, qn, format)
+      await this.createTask(videoUrl, filename, alternativeQn ?? qn, format, native)
     },
 
     /** 切换面板显示 */

@@ -7,6 +7,7 @@ const { isAllowedCdnUrl } = require('../server/helpers/bilibili')
 const ProgressTracker = require('../server/shared/progressTracker')
 process.env.ADMIN_PWD = ''
 const app = require('../server/index')
+app.locals.desktop = true
 const service = require('../server/services/bilibiliService')
 const originalGet = axios.get
 const info = {
@@ -332,6 +333,53 @@ test('投稿请求只包含扫码账号的登录字段，不与空值或环境�
   } finally {
     service.envCookies = previous
   }
+})
+
+test('网站模式只返回播放器的完整 MP4 地址，关闭旧中转与落盘接口', async t => {
+  app.locals.desktop = false
+  t.after(() => { app.locals.desktop = true })
+  const paths = []
+  const part = { url: 'https://example.bilivideo.com/file', length: 7000, size: 3000,
+    backup_url: ['https://example.org/no', 'https://example.bilivideo.com/backup'] }
+  let data = { quality: 80, durl: [part], timelength: 7000 }
+  axios.get = async (path, config) => {
+    paths.push([path, config.params])
+    return { data: { code: 0, data: path.endsWith('/view') ? info : data } }
+  }
+  const plan = qn => post('/api/bilibili/local-download', { url: url + '?p=2', qn, format: 'mp4' })
+  const res = await plan(80)
+  assert.match(res.headers.get('cache-control'), /no-store/)
+  const result = (await res.json()).data
+  assert.equal(result.mode, 'direct')
+  assert.equal(result.desktop, false)
+  assert.equal(result.size, 3000)
+  assert.match(result.fileName, /1080P_.*P2.*\.mp4$/)
+  assert.deepEqual(result.urls, [part.url, part.backup_url[1]])
+  assert.equal(paths.length, 2)
+  assert.equal(paths[1][1].cid, 200)
+  assert.equal(paths[1][1].platform, 'html5')
+  assert.deepEqual((await (await plan(120)).json()).data, { mode: 'alternative', qn: 80 })
+  for (const invalid of [{ is_preview: 1 }, { timelength: 2000 }, { durl: [part, part] },
+    { durl: [{ ...part, url: 'https://127.0.0.1/', backup_url: [] }] }]) {
+    data = { quality: 80, durl: [part], ...invalid }
+    assert.equal((await plan(80)).status, 400)
+  }
+  assert.equal((await post('/api/bilibili/download-task', { url })).status, 403)
+  for (const path of ['bilibili/stream', 'bilibili/download', 'bilibili/download/audio', 'download', 'download-file/x', 'ytdlp/download']) {
+    assert.equal((await fetch(base + '/api/' + path)).status, 403)
+  }
+  assert.equal(service.activeDownloads.size, 0)
+  assert.ok(paths.every(([path]) => path.startsWith('https://api.bilibili.com/')))
+})
+
+test('只有本机启动器可处理 4K 原生任务，转发请求无权启动', async () => {
+  const path = '/api/bilibili/local-download'
+  const plan = (await (await post(path, { url, qn: 120 })).json()).data
+  assert.equal(plan.mode, 'native')
+  const forwarded = await fetch(base + '/api/bilibili/download-task', {
+    method: 'POST', headers: { 'X-Forwarded-For': '192.0.2.10' }
+  })
+  assert.equal(forwarded.status, 403)
 })
 
 test('格式校验先于创建任务，默认不生成临时文件', async () => {

@@ -68,7 +68,8 @@ import type { VideoData } from '@/types/video'
 import { QUALITY_MAP } from '@/types/video'
 import { useAppStore } from '@/stores/app'
 import { useDownloadStore } from '@/stores/download'
-import { buildDownloadUrl, getSubtitleFile } from '@/services/bilibili'
+import { requestDownload } from '@/services/browserDownload'
+import { getSubtitleFile } from '@/services/bilibili'
 
 const props = defineProps<{ data: VideoData }>()
 const emit = defineEmits<{ (e: 'toast', msg: string, type: string): void }>()
@@ -152,16 +153,23 @@ function downloadCover() {
 }
 
 /** 复制视频直链到剪贴板 */
-function copyDirectLink() {
-  const url = props.data.url || (props.data.bvid ? `https://www.bilibili.com/video/${props.data.bvid}` : '')
+async function copyDirectLink() {
+  const url = biliUrl.value
   if (!url) { emit('toast', '无可用链接', 'error'); return }
-  const directUrl = appStore.format === 'cover' ? window.location.origin + '/api/video/cover?url=' +
-    encodeURIComponent(props.data.cover || props.data.thumbnail) : buildDownloadUrl(url, appStore.quality, outputFormat.value)
-  navigator.clipboard.writeText(directUrl).then(() => {
-    emit('toast', '直链已复制到剪贴板', 'success')
-  }).catch(() => {
-    emit('toast', '复制失败，请手动复制', 'error')
-  })
+  try {
+    if (appStore.format === 'cover') {
+      const cover = props.data.cover || props.data.thumbnail
+      await navigator.clipboard.writeText(new URL(cover, 'https://www.bilibili.com').href)
+    } else {
+      const qn = Math.min(appStore.quality, props.data.maxQuality || appStore.quality)
+      const plan = await requestDownload(url, qn, outputFormat.value, appStore.filenameFormat)
+      if (plan.mode !== 'direct') throw new Error('此档位没有完整直链，请使用下载按钮')
+      await navigator.clipboard.writeText(plan.urls[0])
+    }
+    emit('toast', '已复制临时直链，过期后请重新获取', 'success')
+  } catch (e) {
+    emit('toast', e instanceof Error ? e.message : '复制失败，请重试', 'error')
+  }
 }
 
 function downloadDanmaku() {

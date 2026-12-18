@@ -118,8 +118,6 @@
           <!-- ========== 底部浮动操作栏 ========== -->
           <BatchFooter
             :selected-count="selectedCount"
-            :downloading="batchDownloading"
-            :progress="batchProgress"
             @cancel="exitBatchMode"
             @start="startBatchDownload"
           />
@@ -138,9 +136,6 @@ import { useAuthStore } from '@/stores/auth'
 import { useVideoStore } from '@/stores/video'
 import { useDownloadStore } from '@/stores/download'
 import * as authApi from '@/services/auth'
-import { buildStreamUrl } from '@/services/bilibili'
-import { QUALITY_OPTIONS } from '@/types/video'
-import { downloadAndMerge, type MergeProgress } from '@/services/ffmpegMerge'
 import LoginModal from '@/components/common/LoginModal.vue'
 import SubmissionTab from './profile/SubmissionTab.vue'
 import FavoritesTab from './profile/FavoritesTab.vue'
@@ -196,8 +191,6 @@ const historyError = ref('')
 const batchMode = ref<'sub' | 'fav' | null>(null)
 const selectedSub = reactive(new Set<string>())
 const selectedFav = reactive(new Set<string>())
-const batchDownloading = ref(false)
-const batchProgress = ref('提交中...')
 
 const selectedCount = computed(() => {
   if (batchMode.value === 'sub') return selectedSub.size
@@ -238,39 +231,19 @@ function toggleSelectAll(type: 'sub' | 'fav') {
 
 function sanitize(s: string) { return s.replace(/[<>:"/\\|?*]/g, '_') }
 
-async function startBatchDownload(qn: number) {
+function startBatchDownload(qn: number) {
   const type = batchMode.value
   if (!type) return
   const selected = type === 'sub' ? [...selectedSub] : [...selectedFav]
   const videoList = type === 'sub' ? subList.value : favVideos.value
-  if (!selected.length) { toast?.('请先选择要下载的视频', 'error'); return }
-
-  batchDownloading.value = true
-  const total = selected.length
-  toast?.(`开始批量下载 ${total} 个视频 (${QUALITY_OPTIONS.find(q => q.qn === qn)?.label || qn})...`, 'success')
-
-  let sc = 0, fc = 0
-  for (let i = 0; i < total; i++) {
-    const bvid = selected[i]
-    const video = videoList.find((v: any) => v.bvid === bvid)
-    const title = sanitize(video?.title || bvid)
-    const url = `https://www.bilibili.com/video/${bvid}`
-
-    batchProgress.value = `(${i + 1}/${total}) 处理中...`
-    try {
-      const vsUrl = buildStreamUrl(url, 'video', qn)
-      const asUrl = buildStreamUrl(url, 'audio', qn)
-      await downloadAndMerge(vsUrl, asUrl, `${title}.mp4`, (p: MergeProgress) => {
-        batchProgress.value = `(${i + 1}/${total}) ${p.message}`
-      })
-      sc++; toast?.(`✅ ${title} 下载完成`, 'success')
-    } catch (e: any) {
-      fc++; toast?.(`❌ ${title} 下载失败: ${e.message}`, 'error')
-    }
-    if (i < total - 1) await new Promise(r => setTimeout(r, 300))
+  if (!selected.length) return toast?.('请先选择要下载的视频', 'error')
+  for (const bvid of selected) {
+    const video = videoList.find(v => v.bvid === bvid)
+    void downloadStore.createTask('https://www.bilibili.com/video/' + bvid, sanitize(video?.title || bvid) + '.mp4', qn)
   }
-  batchDownloading.value = false; batchProgress.value = '提交中...'; exitBatchMode()
-  toast?.(`批量下载完成：成功 ${sc}，失败 ${fc}`, sc > 0 ? 'success' : 'error')
+  exitBatchMode()
+  downloadStore.panelOpen = true
+  toast?.('已加入本地下载队列，共 ' + selected.length + ' 个视频', 'success')
 }
 
 // ==================== 通用函数 ====================

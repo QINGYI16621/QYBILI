@@ -6,6 +6,7 @@ const express = require('express')
 const fs = require('fs')
 const { randomUUID } = require('node:crypto')
 const multiPlatformService = require('../services/multiPlatformService')
+const { browserDownload, desktopRequest } = require('../services/browserDownload')
 const { canonical } = require('../helpers/videoInput')
 const { getSessionCookies } = require('../helpers/bilibili')
 const bilibiliService = require('../services/bilibiliService')
@@ -27,6 +28,19 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
       return res.status(429).json({ success: false, error: '服务器正在处理其他下载，请稍后再试' })
     }
     next()
+  })
+
+  router.post('/bilibili/local-download', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store')
+    const desktop = desktopRequest(req)
+    try {
+      const data = await browserDownload(req.body || {}, getSessionCookies(req, loginSessions), desktop)
+      res.json({ success: true, data })
+    } catch (error) {
+      const badInput = error.status === 400
+      res.status(badInput ? 400 : 502).json({ success: false,
+        error: badInput ? error.message : '暂时获取不到直连地址，请重试' })
+    }
   })
 
   // 视频下载（支持画质选择）

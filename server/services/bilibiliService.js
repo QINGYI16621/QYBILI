@@ -26,7 +26,6 @@ class BilibiliService {
     constructor() {
         // 下载目录（使用系统临时目录）
         this.downloadDir = path.join(os.tmpdir(), 'bilibili-downloads');
-        this.ensureDownloadDir();
 
         // WBI 签名所需的混淆表
         this.mixinKeyEncTab = [

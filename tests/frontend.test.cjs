@@ -33,7 +33,7 @@ test('第四个任务会在首个任务结束后被调度，重复轮询不会�
     status: 'completed', qn: null, downloadUrl: '/api/download-file/abc', totalMB: '2.50', fileName: '真实文件名.mp3'
   } } }))
   const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
-  const ids = await Promise.all([1, 2, 3, 4].map(i => store.createTask('av' + i, '样本.mp3', 32, 'mp3')))
+  const ids = await Promise.all([1, 2, 3, 4].map(i => store.createTask('av' + i, '样本.mp3', 32, 'mp3', true)))
   assert.equal(store.activeCount, 3)
   assert.equal(store.tasks[ids[3]].status, 'pending')
   await Promise.all([timers.get(1)(), timers.get(1)()])
@@ -54,15 +54,84 @@ test('提交中的任务取消后，即使服务器迟到返回 ID 也不会再�
     if (url.includes('cancel-download')) return cancelled.push(url)
     return new Promise(resolve => { finish = resolve })
   })
-  const pending = store.createTask('av170001', '样本.mp4')
+  const pending = store.createTask('av170001', '样本.mp4', 80, 'mp4', true)
   const id = store.taskList[0].id
   await store.cancelTask(id)
   finish({ data: { success: true, taskId: 'late' } })
   await pending
+  await flush()
   assert.deepEqual(cancelled, ['/api/cancel-download/late'])
   assert.equal(store.tasks[id].status, 'cancelled')
   assert.equal(store.activeCount, 0)
 })
+function sampleMovie(sound = true) {
+  const box = (name, ...parts) => {
+    const head = Buffer.alloc(8)
+    head.write(name, 4)
+    const result = Buffer.concat([head, ...parts])
+    result.writeUInt32BE(result.length)
+    return result
+  }
+  const track = type => box('trak', box('mdia', box('hdlr', Buffer.alloc(8), Buffer.from(type))))
+  return box('moov', track('vide'), sound ? track('soun') : box('free'))
+}
+test('网页任务只请求地址，浏览器拒绝单轨并切换备选地址，按实际大小统计', async t => {
+  const store = useDownloadStore()
+  const requests = [], urls = []
+  const full = sampleMovie()
+  const part = Buffer.concat([sampleMovie(false), Buffer.alloc(full.length - sampleMovie(false).length)])
+  const plan = { mode: 'direct', fileName: '高清.mp4', size: full.length, qn: 80, urls: ['https://example.bilivideo.com/1', 'https://example.bilivideo.com/2'] }
+  t.mock.method(api, 'post', async path => { requests.push(path); return { data: { data: plan } } })
+  t.mock.method(global, 'fetch', async (url, init) => {
+    urls.push(url)
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.referrerPolicy, 'no-referrer')
+    return new Response(urls.length === 1 ? part : full)
+  })
+  const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
+  const id = await store.createTask('av170001', '样本.mp4')
+  t.after(() => store.clearFinished())
+  for (let i = 0; i < 50 && store.activeCount; i++) await flush()
+  assert.deepEqual(requests, ['/api/bilibili/local-download'])
+  assert.deepEqual(urls, plan.urls)
+  assert.equal(store.tasks[id].status, 'completed', store.tasks[id].stage)
+  assert.match(store.tasks[id].downloadUrl, /^blob:/)
+  assert.equal(store.downloadStats.totalSize, full.length)
+  assert.equal(save.mock.callCount(), 1)
+})
+test('直连中止后不保存文件、不切换到服务器下载', async t => {
+  const store = useDownloadStore()
+  const paths = []
+  t.mock.method(api, 'post', async path => {
+    paths.push(path)
+    return { data: { data: { mode: 'direct', qn: 80, size: 20, fileName: '测试.mp4', urls: ['https://example.bilivideo.com/1'] } } }
+  })
+  let signal
+  t.mock.method(global, 'fetch', async (_, init) => new Promise((_, reject) => {
+    signal = init.signal
+    signal.addEventListener('abort', () => reject(new Error('用户取消')))
+  }))
+  const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
+  const id = await store.createTask('av170001', '样本.mp4')
+  await flush()
+  await store.cancelTask(id)
+  await flush()
+  assert.equal(signal.aborted, true)
+  assert.equal(store.tasks[id].status, 'cancelled')
+  assert.equal(save.mock.callCount(), 0)
+  assert.deepEqual(paths, ['/api/bilibili/local-download'])
+})
+test('缺少目标画质先展示可选档位，不主动降级下载', async t => {
+  const store = useDownloadStore()
+  t.mock.method(api, 'post', async () => ({ data: { data: { mode: 'alternative', qn: 80 } } }))
+  const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
+  const id = await store.createTask('av170001', '样本.mp4', 120)
+  await flush()
+  assert.equal(store.tasks[id].alternativeQn, 80)
+  assert.equal(store.tasks[id].status, 'error')
+  assert.equal(save.mock.callCount(), 0)
+})
+
 test('多行解析按完整输入去重，错误输入保留，分批进度正确', async t => {
   const store = useVideoStore()
   const calls = []

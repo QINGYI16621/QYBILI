@@ -28,6 +28,8 @@ function ready() {
 async function launch() {
   if (!fs.existsSync('dist/index.html')) throw new Error('缺少网页构建，请先执行 npm run build:check')
   const app = require('../server/index')
+  app.locals.desktop = true
+  require('../server/services/bilibiliService').ensureDownloadDir()
   const server = app.listen(7621, '127.0.0.1', ready)
   server.on('error', async error => {
     if (error.code === 'EADDRINUSE') {
