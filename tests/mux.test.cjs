@@ -81,7 +81,7 @@ test('已直连的分轨遇到网络中断从缺失字节续读，不重复下�
     const range = new Headers(init.headers).get('range')
     const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(range)
     const start = Number(first)
-    assert.ok(Number(last) - start < 256 * 1024)
+    assert.ok(Number(last) - start < (start < 256 * 1024 ? 256 : 1024) * 1024)
     calls[kind].push(start)
     const file = kind === 'audio' ? audio : video
     let sent = false
@@ -261,4 +261,40 @@ test('拿不到分轨、音频文件选错和取消均不生成成功记录', op
   const limited = await openMux(local, signal(), noop, finish, 128)
   await assert.rejects(new Response(limited).arrayBuffer(), /256 MB/)
   assert.deepEqual(done, ['cancelled', 'error'])
+})
+
+test('大文件直连首块探测后有限并发预读，头尾跳读不重复传输，合并仍能解码', options, async t => {
+  const file = path.join(dir, 'direct-large.m4s')
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=40:duration=3',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '2',
+    '-movflags', '+dash+frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', file)
+  const v = fs.readFileSync(file)
+  const a = Buffer.from(await audio.arrayBuffer())
+  let active = 0, peak = 0, total = 0
+  const starts = []
+  t.mock.method(global, 'fetch', async (input, init) => {
+    assert.notEqual(input, '/api/media-relay')
+    const bytes = String(input).endsWith('v.m4s') ? v : a
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('range'))
+    const start = Number(from), end = Math.min(Number(to), bytes.length - 1)
+    assert.ok(end - start < 1024 ** 2)
+    if (bytes === v) {
+      starts.push(start)
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setImmediate(resolve))
+      active--
+    }
+    total += end - start + 1
+    return new Response(bytes.subarray(start, end + 1), { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length,
+    } })
+  })
+  const stream = await openMux({ ...plan, video: [url + 'v.m4s'], audio: [url + 'a.m4s'] }, signal(), noop, noop)
+  const output = Buffer.from(await new Response(stream).arrayBuffer())
+  assert.ok(peak >= 2 && peak <= 4, 'parallelism ' + peak)
+  assert.deepEqual(starts, [...new Set(starts)])
+  assert.equal(total, v.length + a.length)
+  const out = path.join(dir, 'direct-mux.mp4')
+  fs.writeFileSync(out, output)
+  ffmpeg('-xerror', '-i', out, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-')
 })

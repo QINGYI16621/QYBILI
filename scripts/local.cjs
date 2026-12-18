@@ -31,6 +31,7 @@ async function launch() {
   app.locals.desktop = true
   require('../server/services/bilibiliService').ensureDownloadDir()
   const server = app.listen(7621, '127.0.0.1', ready)
+  app.locals.drainOnExit(server)
   server.on('error', async error => {
     if (error.code === 'EADDRINUSE') {
       const check = await fetch(url + 'api/health', {

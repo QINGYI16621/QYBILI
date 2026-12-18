@@ -8,7 +8,7 @@
             <h3><i class="fas fa-tasks"></i> 下载管理 <span class="dm-count">{{ downloadStore.totalCount }}</span></h3>
             <span v-if="pendingCount > 0" class="dm-queued"><i class="fas fa-clock"></i> {{ pendingCount }} 个排队中</span>
             <div class="dm-head__right">
-              <button v-if="downloadStore.completedCount" class="text-sm text-danger" @click="downloadStore.clearFinished">清除已完成 ({{ downloadStore.completedCount }})</button>
+              <button v-if="downloadStore.finishedCount" class="text-sm text-danger" @click="downloadStore.clearFinished">清除已结束 ({{ downloadStore.finishedCount }})</button>
               <button class="dm-close" aria-label="关闭下载管理" @click="downloadStore.togglePanel">✕</button>
             </div>
           </div>
@@ -68,7 +68,7 @@
                       <i class="fas fa-redo-alt"></i>
                     </button>
                   </template>
-                  <button v-else-if="!task.inBrowser" class="dm-cancel" @click="downloadStore.cancelTask(task.id)"><i class="fas fa-times"></i></button>
+                  <button v-else aria-label="取消下载" class="dm-cancel" @click="downloadStore.cancelTask(task.id)"><i class="fas fa-times"></i></button>
                 </div>
               </div>
             </TransitionGroup>

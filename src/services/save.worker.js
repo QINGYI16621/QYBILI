@@ -47,11 +47,17 @@ self.addEventListener('fetch', event => {
   port.postMessage({ state: 'claimed' })
   let resolve
   event.waitUntil(new Promise(done => { resolve = done }))
+  const pulse = setInterval(() => port.postMessage({ state: 'alive' }), 10000)
+  let finished = false
   const finish = (state, message, bytes) => {
+    if (finished) return
+    finished = true
+    clearInterval(pulse)
     port.postMessage({ state, message, bytes })
     port.close()
     resolve()
   }
+  controller.signal.addEventListener('abort', () => finish('cancelled'), { once: true })
   event.respondWith((async () => {
     try {
       const notify = () => port.postMessage({ state: 'relay' })

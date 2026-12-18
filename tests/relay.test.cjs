@@ -137,3 +137,16 @@ test('并发按任务计数，双轨共用槽位，全站 3 个、每 IP 1 个�
   for (let i = 0; i < 100 && cancelled !== 4; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(cancelled, 4)
 })
+
+test('中转满员可提示，回执只能释放同一来源 IP 的名额', () => {
+  const relay = createMediaRelay({ origin, budget: {} })
+  const req = { ip: '192.0.2.1', get: () => origin }
+  const issue = () => relay.issue(req, plan, page)
+  const keys = Array.from({ length: 512 }, () => issue().relayToken)
+  assert.equal(new Set(keys).size, 512)
+  assert.equal(issue().relayBusy, true)
+  relay.release({ ip: '192.0.2.2' }, keys[0])
+  assert.equal(issue().relayBusy, true)
+  relay.release(req, keys[0])
+  assert.ok(issue().relayToken)
+})

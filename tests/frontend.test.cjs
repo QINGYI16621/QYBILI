@@ -313,7 +313,7 @@ function loginFlow(t, get) {
   }
   return { store, events, start }
 }
-const loggedIn = { success: true, isLoggedIn: true, isVip: true, vipLabel: '年度大会员',
+const loggedIn = { success: true, qrMatched: true, isLoggedIn: true, isVip: true, vipLabel: '年度大会员',
   userInfo: { name: '本地测试用户', mid: 1234, avatar: '' } }
 const guest = { success: true, isLoggedIn: false }
 const statusPath = '/api/bilibili/status'
@@ -386,6 +386,17 @@ test('被拦截的会话不能显示登录成功', async t => {
   assert.equal(store.qrCheckInterval, null)
 })
 
+test('过期二维码不能接受其他标签页或此前留下的旧会话', async t => {
+  const { start, store, events } = loginFlow(t, async (path, options) => {
+    if (path !== statusPath) return { data: { status: 'expired' } }
+    assert.equal(options.headers['X-QY-QR'], 'test')
+    return { data: { ...loggedIn, qrMatched: false } }
+  })
+  await start()()
+  assert.deepEqual(events, ['expired'])
+  assert.equal(store.isLoggedIn, false)
+})
+
 test('若已保存会话，即使确认响应丢失也不会误报过期', async t => {
   let current = guest
   const { start, store, events } = loginFlow(t, async path =>
@@ -419,4 +430,83 @@ test('关闭弹窗后丢弃延迟返回的状态，退出后清空用户资料',
   assert.equal(store.userDetail, null)
   assert.equal(store.userInfo, null)
   assert.equal(store.isVip, false)
+})
+
+test('兼容保存拒绝超大或未知大小文件，只有失败项时也可清除', async t => {
+  const store = useDownloadStore()
+  let size
+  const network = t.mock.method(global, 'fetch', async () => { throw Error('unexpected') })
+  t.mock.method(api, 'post', async () => ({ data: { data: { mode: 'direct', qn: 80,
+    size, urls: ['https://test.bilivideo.com/1.mp4'], fileName: 'test.mp4' } } }))
+  for (size of [0, NaN, 512 * 1024 ** 2]) {
+    await store.createTask('test', 'test.mp4')
+    await flush()
+  }
+  assert.equal(network.mock.callCount(), 0)
+  assert.equal(store.finishedCount, 3)
+  assert.equal(store.completedCount, 0)
+  assert.ok(store.taskList.every(task => task.status === 'error' && task.stage.includes('256 MB')))
+  store.clearFinished()
+  assert.equal(store.totalCount, 0)
+})
+
+test('组件接手后失联可超时释放队列，心跳续期，取消不再重复保存', async t => {
+  const store = useDownloadStore()
+  const ports = []
+  function set(obj, name, value) {
+    const before = Object.getOwnPropertyDescriptor(obj, name)
+    Object.defineProperty(obj, name, { configurable: true, value })
+    t.after(() => before ? Object.defineProperty(obj, name, before) : delete obj[name])
+  }
+  set(global, 'location', { href: 'https://site.example/' })
+  set(global, 'isSecureContext', true)
+  set(global, 'document', { createElement: () => ({ remove() {} }) })
+  set(navigator, 'serviceWorker', { register: async () => ({ active: {
+    state: 'activated', postMessage(_, [port]) {
+      ports.push(port)
+      port.postMessage({ state: 'claimed' })
+      port.postMessage({ state: 'streaming' })
+    }
+  } }) })
+  t.after(() => ports.forEach(p => p.close()))
+  const network = t.mock.method(global, 'fetch', () => { throw Error('unexpected') })
+  t.mock.method(api, 'post', async () => ({ data: { data: { mode: 'direct', qn: 80,
+    size: 40, urls: ['https://test.bilivideo.com/1.mp4'], fileName: 'test.mp4' } } }))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const settle = async () => { for (let i = 0; i < 8; i++) await flush() }
+  for (let i = 0; i < 4; i++) await store.createTask(String(i), 'test.mp4')
+  await settle()
+  assert.equal(store.pendingCount, 1)
+  t.mock.timers.tick(60000)
+  ports[0].postMessage({ state: 'alive' })
+  await settle()
+  t.mock.timers.tick(31000)
+  await settle()
+  assert.equal(ports.length, 4)
+  assert.equal(store.pendingCount, 0)
+  assert.equal(store.activeCount, 2)
+  assert.equal(store.taskList.filter(t => t.stage.includes('失去响应')).length, 2)
+  for (const task of store.taskList) await store.cancelTask(task.id)
+  assert.equal(store.activeCount, 0)
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('清理输入后忽略迟到解析结果，复制直链关闭中转和下载记账', async t => {
+  const store = useVideoStore()
+  const late = Promise.withResolvers()
+  t.mock.method(api, 'post', async (path, body, opts) => {
+    if (path === '/api/parse') return late.promise
+    assert.equal(body.intent, 'copy')
+    assert.equal(body.relay, false)
+    assert.equal(opts.timeout, 45000)
+    return { data: { data: { mode: 'direct' } } }
+  })
+  const old = store.parseVideo('A')
+  store.clearResult()
+  late.resolve({ data: { data: { title: 'A' }, success: true } })
+  await old
+  assert.equal(store.currentResult, null)
+  assert.equal(store.history.length, 0)
+  const { requestDownload } = await vite.ssrLoadModule('/src/services/browserDownload.ts')
+  await requestDownload('x', 80, 'mp4', 'title', undefined, false, 'copy')
 })

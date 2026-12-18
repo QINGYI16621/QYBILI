@@ -10,7 +10,7 @@ const multiPlatformService = require('../services/multiPlatformService')
 const ytdlpService = require('../services/ytdlpService')
 const bangumiService = require('../services/bangumiService')
 
-module.exports = function createParseRoutes({ loginSessions, logDownload }) {
+module.exports = function createParseRoutes({ loginSessions }) {
   const router = express.Router()
 
   // B站视频解析逻辑（内部函数）
@@ -60,7 +60,6 @@ module.exports = function createParseRoutes({ loginSessions, logDownload }) {
   router.post('/parse', async (req, res) => {
     try {
       const data = await parseBilibiliVideo(req.body?.url, getSessionCookies(req, loginSessions))
-      logDownload(req, data, loginSessions)
       res.json({ success: true, data })
     } catch (error) {
       const err = failure(error)

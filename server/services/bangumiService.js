@@ -39,7 +39,7 @@ function isBangumiUrl(url) {
 /**
  * 获取番剧季信息（含所有剧集）
  */
-async function getSeasonInfo(bangumiId, cookies) {
+async function getSeasonInfo(bangumiId, cookies, signal) {
   const headers = cookies ? getAuthHeaders(cookies) : { ...BILIBILI_HEADERS }
 
   let params = {}
@@ -48,7 +48,7 @@ async function getSeasonInfo(bangumiId, cookies) {
   else if (bangumiId.type === 'md') {
     // media_id 与 season_id 是不同编号，先用公开的媒体信息定位季。
     const { data } = await axios.get('https://api.bilibili.com/pgc/review/user', {
-      params: { media_id: bangumiId.id }, headers: BILIBILI_HEADERS, timeout: 8000, maxRedirects: 0,
+      signal, params: { media_id: bangumiId.id }, headers: BILIBILI_HEADERS, timeout: 8000, maxRedirects: 0,
     })
     const seasonId = Number(data?.result?.media?.season_id)
     if (data?.code !== 0 || !Number.isSafeInteger(seasonId) || seasonId <= 0) {
@@ -58,7 +58,7 @@ async function getSeasonInfo(bangumiId, cookies) {
   } else throw invalid('无法识别番剧编号')
 
   const res = await axios.get('https://api.bilibili.com/pgc/view/web/season', {
-    params, headers, timeout: 10000, maxRedirects: 0,
+    signal, params, headers, timeout: 10000, maxRedirects: 0,
   })
 
   if (res.data?.code !== 0) {
@@ -109,10 +109,10 @@ async function getSeasonInfo(bangumiId, cookies) {
 }
 
 // 解析与下载共享同一选集规则。EP 也可能位于预告、花絮或其他附加区。
-async function resolveEpisode(link, cookies) {
+async function resolveEpisode(link, cookies, signal) {
   const id = extractBangumiId(link)
   if (!id || !Number.isSafeInteger(id.id) || id.id <= 0) throw invalid('无法识别番剧编号')
-  const season = await getSeasonInfo(id, cookies)
+  const season = await getSeasonInfo(id, cookies, signal)
   const all = [...season.episodes, ...season.sections.flatMap(section => section.episodes)]
   const ep = id.type === 'ep' ? all.find(item => Number(item.epId) === id.id) : all[0]
   if (!ep) throw invalid('没有找到指定剧集')
@@ -137,12 +137,12 @@ async function parseBangumi(link, cookies) {
 /**
  * 获取番剧播放流（画质列表 + 下载 URL）
  */
-async function getPlayUrl(epId, cid, qn, cookies) {
+async function getPlayUrl(epId, cid, qn, cookies, signal) {
   const headers = cookies ? getAuthHeaders(cookies) : { ...BILIBILI_HEADERS }
 
   const res = await axios.get('https://api.bilibili.com/pgc/player/web/playurl', {
     params: { ep_id: epId, cid, qn: qn || 120, fnval: 4048, fourk: 1 },
-    headers, timeout: 10000, maxRedirects: 0,
+    signal, headers, timeout: 10000, maxRedirects: 0,
   })
 
   if (res.data?.code !== 0) {

@@ -11,20 +11,21 @@ export type MuxPlan =
 type Finish = (state: 'done' | 'error' | 'cancelled', message?: string, bytes?: number) => void
 const MiB = 1024 * 1024
 
-// 网络预读器在媒体源可随机读取时会多次打开从某个字节到文件尾的请求。
-// 中转与支持 Range 的 B 站分轨按固定块精确请求，每轨保留至多三个块（含尾部索引块），复用尚未结束的同块请求。
+// 首块保持小范围探测。确认支持 Range 后并行预读后续块，收费的中转仍按需读取。
 function rangeSource(url: string, fetchFn: typeof fetch, onData: () => void, relayed: boolean) {
   const controller = new AbortController()
-  const blockSize = relayed ? 2 * MiB : 256 * 1024
+  const blockSize = relayed ? 2 * MiB : MiB
+  const first = relayed ? blockSize : MiB / 4
+  const position = (start: number) => start < first ? 0 : first + Math.floor((start - first) / blockSize) * blockSize
+  const nextBlock = (pos: number) => pos ? pos + blockSize : first
   const blocks = new Map<number, Promise<Uint8Array>>()
   let size = 0
-  let failure: unknown
   async function download(pos: number) {
     let data: Uint8Array | undefined
     let offset = 0
     for (let attempt = 0; ; attempt++) {
       const start = pos + offset
-      const last = Math.min(pos + blockSize, size || Infinity) - 1
+      const last = Math.min(nextBlock(pos), size || Infinity) - 1
       // 中转保留原有的低速超时策略。直连无响应时断开该次请求，保留已收到的字节。
       const attemptController = new AbortController()
       const abort = () => attemptController.abort()
@@ -76,22 +77,34 @@ function rangeSource(url: string, fetchFn: typeof fetch, onData: () => void, rel
       controller.signal.throwIfAborted()
     }
   }
+  let frontier = 0
+  function request(pos: number) {
+    const existing = blocks.get(pos)
+    if (existing) return existing
+    const pending = download(pos)
+    // 预读错误在消费时传递。
+    void pending.catch(() => {})
+    blocks.set(pos, pending)
+    return pending
+  }
   function block(start: number) {
     controller.signal.throwIfAborted()
-    if (failure) throw failure
-    const pos = Math.floor(start / blockSize) * blockSize
-    const pending = blocks.get(pos) || download(pos).catch(error => {
-      failure = error
-      throw error
-    })
+    const pos = position(start)
+    const pending = request(pos)
+    if (size && !relayed && pos >= frontier && pos <= nextBlock(frontier)) {
+      frontier = pos
+      let ahead = nextBlock(pos)
+      for (let i = 0; i < 2 && ahead < size; i++, ahead = nextBlock(ahead)) request(ahead)
+    }
+    // 保留尾部索引、当前块、预读块和最近访问的块。
     blocks.delete(pos)
     blocks.set(pos, pending)
-    if (blocks.size > 3) {
-      for (const candidate of blocks.keys()) {
-        if (candidate + blockSize >= size) continue
-        blocks.delete(candidate)
-        break
-      }
+    const cap = relayed ? 3 : 8
+    for (const candidate of blocks.keys()) {
+      if (blocks.size <= cap) break
+      if (candidate === pos || nextBlock(candidate) >= size) continue
+      if (!relayed && (!candidate || (candidate >= frontier && candidate < nextBlock(frontier) + 2 * blockSize))) continue
+      blocks.delete(candidate)
     }
     return pending
   }
@@ -104,7 +117,7 @@ function rangeSource(url: string, fetchFn: typeof fetch, onData: () => void, rel
       const bytes = new Uint8Array(end - start)
       for (let offset = start; offset < end;) {
         const data = await block(offset)
-        const from = offset % blockSize
+        const from = offset - position(offset)
         const length = Math.min(end - offset, data.length - from)
         bytes.set(data.subarray(from, from + length), offset - start)
         offset += length

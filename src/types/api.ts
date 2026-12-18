@@ -29,6 +29,7 @@ export interface LoginCheckResponse {
 }
 
 export interface AuthStatusResponse {
+  qrMatched?: boolean
   success: boolean
   isLoggedIn: boolean
   isVip?: boolean

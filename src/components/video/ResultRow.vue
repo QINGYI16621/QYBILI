@@ -174,7 +174,7 @@ async function copyDirectLink() {
       await navigator.clipboard.writeText(new URL(cover, 'https://www.bilibili.com').href)
     } else {
       const qn = Math.min(appStore.quality, props.data.maxQuality || appStore.quality)
-      const plan = await requestDownload(url, qn, outputFormat.value, appStore.filenameFormat)
+      const plan = await requestDownload(url, qn, outputFormat.value, appStore.filenameFormat, undefined, false, 'copy')
       if (plan.mode !== 'direct') throw new Error('此档位没有完整直链，请使用下载按钮')
       await navigator.clipboard.writeText(plan.urls[0])
     }

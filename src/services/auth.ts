@@ -25,8 +25,8 @@ export async function checkQRStatus(key: string): Promise<LoginCheckResponse> {
 /**
  * 检查登录状态
  */
-export async function checkLoginStatus(): Promise<AuthStatusResponse> {
-  const { data } = await api.get('/api/bilibili/status')
+export async function checkLoginStatus(qr?: string): Promise<AuthStatusResponse> {
+  const { data } = await api.get('/api/bilibili/status', qr ? { headers: { 'X-QY-QR': qr } } : undefined)
   return data
 }
 

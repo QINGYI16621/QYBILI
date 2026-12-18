@@ -254,7 +254,7 @@ module.exports = {
   /**
    * 获取 WBI keys（优化：减少超时+使用基础Cookie）
    */
-  async getWbiKeys(cookies = null) {
+  async getWbiKeys(cookies = null, signal) {
       const now = Date.now();
 
       // 延长缓存时间到2小时
@@ -271,7 +271,7 @@ module.exports = {
 
           const response = await axios.get('https://api.bilibili.com/x/web-interface/nav', {
               headers,
-              timeout: 10000 // 减少到10秒
+              signal, timeout: 10000 // 减少到10秒
           });
 
           if (response.data && response.data.code === 0) {
@@ -318,8 +318,8 @@ module.exports = {
   /**
    * 对参数进行 WBI 签名
    */
-  async encWbi(params, cookies = null) {
-      const wbiKeys = await this.getWbiKeys(cookies);
+  async encWbi(params, cookies = null, signal) {
+      const wbiKeys = await this.getWbiKeys(cookies, signal);
       if (!wbiKeys) {
           return params;
       }

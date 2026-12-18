@@ -70,49 +70,58 @@ function muxPlan(data, info, qn, nameFormat, fallback) {
 }
 
 // 只访问视频元数据和播放器 JSON。媒体 URL 直接交给浏览器，不在这里探测或下载。
-async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'title', browserMux = false }, cookies, desktop, issue) {
+async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'title', browserMux = false }, cookies, desktop, issue, signal) {
   if (!Number.isInteger(qn) || qn < 1 || qn > 127) throw invalid('画质参数有误')
   bilibili.checkFormat(format)
-  const link = await resolveInput(url)
+  const link = await resolveInput(url, axios, signal)
   if (desktop && (format !== 'mp4' || qn > 80)) return { mode: 'native' }
   if (format !== 'mp4') throw invalid('该格式需要使用 Windows 本机版处理，网页可直接保存 MP4')
   const isVideo = link.startsWith('https://')
   let info, params
   if (isVideo) {
-    info = await loadInfo(link, cookies)
+    info = await loadInfo(link, cookies, signal)
     params = { bvid: info.bvid, cid: info.cid }
   } else {
-    const { ep } = await bangumi.resolveEpisode(link, cookies)
+    const { ep } = await bangumi.resolveEpisode(link, cookies, signal)
     info = ep
     params = { ep_id: ep.epId, cid: ep.cid }
   }
   const page = isVideo ? 'https://www.bilibili.com/video/' + info.bvid : 'https://www.bilibili.com/bangumi/play/ep' + info.epId
-  const deliver = plan => issue && !desktop ? issue(plan, page) : plan
+  const deliver = plan => {
+    signal?.throwIfAborted()
+    return issue ? issue(plan, page, info) : plan
+  }
   const path = isVideo ? '/x/player/playurl' : '/pgc/player/web/playurl'
   let plan
-  try {
-    const { data } = await axios.get('https://api.bilibili.com' + path, {
-      params: { ...params, platform: 'html5', qn: Math.min(qn, 80), high_quality: 1, fnval: 1 },
-      headers: cookies ? getAuthHeaders(cookies) : BILIBILI_HEADERS,
-      timeout: 8500, maxRedirects: 0, maxContentLength: 1024 * 1024
-    })
-    plan = data?.code === 0 && directPlan(isVideo ? data.data : data.result, info, nameFormat)
-  } catch (error) {
-    if (!browserMux || desktop || error.response) throw error
+  // 手动合并只取分轨，避免直链失败后再次得到相同直链。
+  if (desktop || browserMux !== 'only') {
+    try {
+      const { data } = await axios.get('https://api.bilibili.com' + path, {
+        params: { ...params, platform: 'html5', qn: Math.min(qn, 80), high_quality: 1, fnval: 1 },
+        headers: cookies ? getAuthHeaders(cookies) : BILIBILI_HEADERS,
+        signal, timeout: 8500, maxRedirects: 0, maxContentLength: 1024 * 1024
+      })
+      plan = data?.code === 0 && directPlan(isVideo ? data.data : data.result, info, nameFormat)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!browserMux || desktop || (error.response && error.response.status < 500)) throw error
+    }
   }
   if (plan && plan.qn === qn && browserMux !== 'only') return deliver({ ...plan, desktop })
   if (desktop) return { mode: 'native' }
   if (browserMux === true || browserMux === 'only') {
     try {
       const tracks = isVideo
-        ? await bilibili.getPlayUrl(info.bvid, info.cid, qn, cookies, info.duration)
-        : await bangumi.getPlayUrl(info.epId, info.cid, qn, cookies)
+        ? await bilibili.getPlayUrl(info.bvid, info.cid, qn, cookies, info.duration, signal)
+        : await bangumi.getPlayUrl(info.epId, info.cid, qn, cookies, signal)
       const mux = muxPlan(tracks, info, qn, nameFormat, plan)
       if (mux) return deliver(mux)
     } catch (error) {
+      signal?.throwIfAborted()
+      if (browserMux === 'only' && !error.response && !error.isAxiosError) throw invalid('没有可合并的完整分轨，请更换画质或使用本机版')
       if (!plan) throw error
     }
-    if (plan?.qn === qn) return deliver({ ...plan, desktop })
+    if (browserMux === 'only') throw invalid('没有可合并的完整分轨，请更换画质或使用本机版')
   }
   if (plan && [16, 32, 64, 80].includes(plan.qn) && plan.qn < qn) {
     return { mode: 'alternative', qn: plan.qn }

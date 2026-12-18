@@ -15,7 +15,7 @@ module.exports = {
   },
 
   // 解析、直链与下载共用同一组 DASH 轨道。游客不继承服务器环境账号。
-  async getPlayUrl(bvid, cid, qn = 80, cookies = null, duration) {
+  async getPlayUrl(bvid, cid, qn = 80, cookies = null, duration, signal) {
     const headers = { ...this.headers }
     if (cookies) headers.Cookie = this.formatCookies(cookies)
     const params = { bvid, cid, qn: cookies ? 120 : 80, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc' }
@@ -28,8 +28,9 @@ module.exports = {
     let failure
     for (const attempt of attempts) {
       try {
-        const query = attempt.sign ? await this.encWbi(attempt.params, cookies) : attempt.params
-        const { data: response } = await axios.get(attempt.url, { params: query, headers, timeout: 8000 })
+        signal?.throwIfAborted()
+        const query = attempt.sign ? await this.encWbi(attempt.params, cookies, signal) : attempt.params
+        const { data: response } = await axios.get(attempt.url, { params: query, signal, headers, timeout: 8000 })
         if (response?.code !== 0) throw new Error(response?.message || '获取播放地址失败')
         const data = response.data
         if (!fullLength(data, duration)) throw new Error('未取得完整分集，请登录或更换视频')

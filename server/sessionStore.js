@@ -16,7 +16,11 @@ const SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000
 const SAVE_DEBOUNCE_MS = 500  // 合并 500ms 内的多次写入
 
 class SessionStore {
-  constructor() {
+  constructor(file = SESSION_FILE) {
+    // 容器把 sessions.json 链接到 /state，临时文件必须在目标卷中创建。
+    this.file = fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+      ? path.resolve(path.dirname(file), fs.readlinkSync(file)) : file
+    this.writes = Promise.resolve()
     /** @type {Map<string, object>} */
     this._map = new Map()
     this._saveTimer = null
@@ -26,8 +30,8 @@ class SessionStore {
   /** 从磁盘加载并清理过期 session */
   _load() {
     try {
-      if (fs.existsSync(SESSION_FILE)) {
-        const raw = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'))
+      if (fs.existsSync(this.file)) {
+        const raw = JSON.parse(fs.readFileSync(this.file, 'utf-8'))
         const now = Date.now()
         let cleaned = 0
 
@@ -58,16 +62,27 @@ class SessionStore {
     }, SAVE_DEBOUNCE_MS)
   }
 
-  /** 立即同步保存（仅用于启动清理） */
   _saveNow() {
-    try {
-      const obj = Object.fromEntries(this._map)
-      fs.writeFile(SESSION_FILE, JSON.stringify(obj, null, 2), { encoding: 'utf8', mode: 0o600 }, (err) => {
-        if (err) console.error('[Session] 持久化失败:', err.message)
-      })
-    } catch (e) {
-      console.error('[Session] 持久化失败:', e.message)
+    const data = JSON.stringify(Object.fromEntries(this._map))
+    this.writes = this.writes.then(async () => {
+      const tmp = this.file + '.' + require('node:crypto').randomUUID() + '.tmp'
+      try {
+        await fs.promises.writeFile(tmp, data, { mode: 0o600, flag: 'wx', flush: true })
+        await fs.promises.rename(tmp, this.file)
+      } catch (error) {
+        await fs.promises.unlink(tmp).catch(() => {})
+        console.error('[Session] 持久化失败:', error.message)
+      }
+    })
+  }
+
+  flush() {
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer)
+      this._saveTimer = null
+      this._saveNow()
     }
+    return this.writes
   }
 
   /** @returns {boolean} */

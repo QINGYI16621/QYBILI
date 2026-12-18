@@ -5,7 +5,7 @@
 import { defineStore } from 'pinia'
 import { useAppStore } from './app'
 import * as bilibiliApi from '@/services/bilibili'
-import { requestDownload, receiveMp4, saveInBrowser } from '@/services/browserDownload'
+import { finishDownload, requestDownload, receiveMp4, saveInBrowser } from '@/services/browserDownload'
 import { QUALITY_MAP } from '@/types/video'
 import type { DownloadProgress } from '@/types/api'
 
@@ -73,6 +73,9 @@ export const useDownloadStore = defineStore('download', {
     completedCount(): number {
       return this.taskList.filter((t) => t.status === 'completed').length
     },
+    finishedCount(): number {
+      return this.taskList.filter(t => ['completed', 'error', 'cancelled'].includes(t.status)).length
+    },
     pendingCount(): number {
       return this.taskList.filter((t) => t.status === 'pending').length
     },
@@ -121,11 +124,17 @@ export const useDownloadStore = defineStore('download', {
       const controller = new AbortController()
       task.abort = controller
       const { signal } = controller
+      let receipt: string | undefined
+      let relayBusy = false
       try {
         if (!task.native) {
           const plan = task.files
             ? { mode: 'files' as const, fileName: task.filename, qn: 0 as const, files: task.files }
             : await requestDownload(videoUrl, qn, format, useAppStore().filenameFormat, signal, task.separate)
+          if (plan.mode === 'direct' || plan.mode === 'mux') {
+            receipt = plan.receipt
+            relayBusy = !!plan.relayBusy
+          }
           if (signal.aborted) return
           if (plan.mode === 'alternative') {
             task.alternativeQn = plan.qn
@@ -217,10 +226,12 @@ export const useDownloadStore = defineStore('download', {
         } else {
           task.status = 'error'
           task.stage = e instanceof Error ? e.message : '创建失败'
+          if (relayBusy) task.stage += '。中转繁忙，本次仅可直连'
           this.panelOpen = true
         }
         this._processQueue()
       } finally {
+        if (receipt) finishDownload(receipt, task.status === 'completed')
         task.abort = undefined
       }
     },

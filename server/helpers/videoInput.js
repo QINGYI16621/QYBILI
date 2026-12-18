@@ -40,14 +40,14 @@ function canonical(input) {
   throw invalid()
 }
 
-async function resolveInput(input, client = axios) {
+async function resolveInput(input, client = axios, signal) {
   let link = canonical(input)
   const visited = new Set()
   while (link.startsWith('https://') && shortHosts.has(new URL(link).hostname)) {
     if (visited.has(link) || visited.size === 4) throw invalid('短链接重定向异常，请粘贴视频完整链接')
     visited.add(link)
     const response = await client.get(link, {
-      headers: BILIBILI_HEADERS, timeout: 6500, maxRedirects: 0,
+      signal, headers: BILIBILI_HEADERS, timeout: 6500, maxRedirects: 0,
       responseType: 'stream', validateStatus: code => code >= 200 && code < 400
     })
     response.data?.destroy?.()
@@ -70,13 +70,13 @@ function selectPart(info, link) {
   return { ...info, url, page: p, cid, title, duration: part?.duration ?? info.duration }
 }
 
-async function loadInfo(link, cookies) {
+async function loadInfo(link, cookies, signal) {
   if (!link.startsWith('https://www.bilibili.com/video/')) throw invalid('请使用视频链接')
   const id = new URL(link).pathname.split('/').pop()
   const { data } = await axios.get('https://api.bilibili.com/x/web-interface/view', {
     params: id.startsWith('BV') ? { bvid: id } : { aid: id.slice(2) },
     headers: cookies ? getAuthHeaders(cookies) : BILIBILI_HEADERS,
-    timeout: 10000
+    signal, timeout: 10000
   })
   if (data?.code !== 0 || !data.data?.bvid) {
     throw Object.assign(new Error(data?.message || '未获取到视频信息'), { status: data?.code === -404 ? 404 : 502 })

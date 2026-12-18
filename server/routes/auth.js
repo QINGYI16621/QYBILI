@@ -2,7 +2,8 @@
  * 登录系统路由
  * 二维码生成 / 扫码检查 / 登录状态 / 登出 / 用户信息
  */
-const { randomBytes } = require('node:crypto')
+const { randomBytes, createHash } = require('node:crypto')
+const qrDigest = key => createHash('sha256').update(key).digest('hex')
 const express = require('express')
 const { readLoginCookies, getLoginProfile } = require('../helpers/qrLogin')
 const axios = require('axios')
@@ -72,7 +73,7 @@ module.exports = function createAuthRoutes({ loginSessions }) {
 
     cookies.DedeUserID = String(profile.userInfo.mid)
     const sessionId = randomBytes(32).toString('hex')
-    loginSessions.set(sessionId, { cookies, ...profile, createdAt: Date.now() })
+    loginSessions.set(sessionId, { cookies, ...profile, qrDigest: qrDigest(key), createdAt: Date.now() })
     if (req.cookies?.bili_session) loginSessions.delete(req.cookies.bili_session)
     res.cookie('bili_session', sessionId, {
       httpOnly: true, secure: req.secure,
@@ -87,7 +88,9 @@ module.exports = function createAuthRoutes({ loginSessions }) {
     res.set('Cache-Control', 'private, no-store')
     const session = loginSessions.get(req.cookies?.bili_session)
     if (session?.cookies?.SESSDATA) {
-      res.json({ success: true, isLoggedIn: true, isVip: session.isVip, vipLabel: session.vipLabel || '', userInfo: session.userInfo })
+      const qr = req.get('x-qy-qr')
+      const match = qr ? { qrMatched: qr.length <= 256 && session.qrDigest === qrDigest(qr) } : {}
+      res.json({ success: true, ...match, isLoggedIn: true, isVip: session.isVip, vipLabel: session.vipLabel || '', userInfo: session.userInfo })
     } else {
       res.json({ success: true, isLoggedIn: false })
     }

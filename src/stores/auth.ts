@@ -109,10 +109,10 @@ export const useAuthStore = defineStore('auth', {
           }
 
           // 确认响应丢失时，下一次轮询可能已返回过期。先核对浏览器是否带回了会话。
-          const session = await authApi.checkLoginStatus()
+          const session = await authApi.checkLoginStatus(key)
           if (!active()) return
           this.stopQRPolling()
-          if (session.isLoggedIn && session.userInfo &&
+          if (session.qrMatched === true && session.isLoggedIn && session.userInfo &&
               (expectedMid === undefined || session.userInfo.mid === expectedMid)) {
             this.applyStatus(session)
             callbacks.onConfirmed?.(this.userInfo, this.isVip)

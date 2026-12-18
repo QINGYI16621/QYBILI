@@ -168,6 +168,7 @@ app.use(['/api', '/admin'], (req, res) => res.status(404).json({ success: false,
 if (fs.existsSync(distPath)) {
   console.log('[PROD] 检测到 dist/ 目录，启用静态文件托管')
   app.use(express.static(distPath))
+  app.get(/\.zip$/i, (_req, res) => res.sendStatus(404))
   // SPA 回退：所有非 API 路由返回 index.html
   app.get('/{*splat}', (req, res) => {
     res.sendFile(path.join(distPath, 'index.html'))
@@ -182,11 +183,22 @@ app.use((error, req, res, next) => {
 })
 
 module.exports = app
-if (require.main === module) app.listen(PORT, HOST, () => {
+// 公网包装器和本机启动器共用同一关闭流程。
+app.locals.drainOnExit = server => {
+  const stop = () => {
+    const deadline = setTimeout(() => server.closeAllConnections(), 6000)
+    const flush = () => loginSessions.flush().finally(() => process.exit(0))
+    server.close(() => { clearTimeout(deadline); flush() })
+    void loginSessions.flush()
+  }
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+}
+if (require.main === module) app.locals.drainOnExit(app.listen(PORT, HOST, () => {
   console.log(`\n🚀 后端服务已启动: http://${HOST}:${PORT}`)
   console.log(`📡 API 端点: /api/bilibili/qrcode, /api/parse`)
   if (fs.existsSync(distPath)) {
     console.log(`🌐 前端: http://${HOST}:${PORT} (生产模式)`)
   }
   console.log()
-})
+}))

@@ -13,7 +13,7 @@ const { getSessionCookies } = require('../helpers/bilibili')
 const bilibiliService = require('../services/bilibiliService')
 const ytdlpService = require('../services/ytdlpService')
 
-module.exports = function createDownloadRoutes({ loginSessions, downloadProgress }) {
+module.exports = function createDownloadRoutes({ loginSessions, downloadProgress, logDownload }) {
   const router = express.Router()
   const files = new Map()
   const relay = fromEnvironment(process.env)
@@ -33,17 +33,58 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
     next()
   })
 
+  router.get('/bilibili/capabilities', (req, res) => {
+    res.set('Cache-Control', 'private, no-store').json({ success: true, audio: desktopRequest(req) })
+  })
+
+  // 仅保留本次下载的摘要，完成、取消或失败即释放。复制直链不分配回执。
+  const receipts = new Map()
+  function track(req, plan, page, info) {
+    const result = relay && req.body.intent !== 'copy' && req.body.relay === true ? relay.issue(req, plan, page) : plan
+    if (req.body.intent !== 'save') return result
+    const now = Date.now()
+    for (const [key, entry] of receipts) {
+      if (entry.expires > now && receipts.size < 4096) break
+      receipts.delete(key)
+    }
+    const receipt = randomUUID()
+    receipts.set(receipt, { ip: req.ip, expires: now + 7200000, relayToken: result.relayToken,
+      video: { title: String(info.title || '').slice(0, 160), author: String(info.owner?.name || '').slice(0, 64),
+        bvid: info.bvid, url: info.url || page } })
+    return { ...result, receipt }
+  }
+
+  router.post('/bilibili/save-result', (req, res) => {
+    const entry = receipts.get(req.body?.receipt)
+    if (entry && entry.ip === req.ip) {
+      receipts.delete(req.body.receipt)
+      relay?.release(req, entry.relayToken)
+      if (req.body.completed === true && entry.expires > Date.now()) logDownload?.(req, entry.video, loginSessions)
+    }
+    res.json({ success: true })
+  })
+
   router.post('/bilibili/local-download', async (req, res) => {
     res.set('Cache-Control', 'private, no-store')
     const desktop = desktopRequest(req)
+    const client = new AbortController()
+    const closed = () => client.abort()
+    res.once('close', closed)
+    const deadline = AbortSignal.timeout(40000)
+    const signal = AbortSignal.any([client.signal, deadline])
     try {
       const data = await browserDownload(req.body || {}, getSessionCookies(req, loginSessions), desktop,
-        relay && req.body?.relay === true ? (plan, page) => relay.issue(req, plan, page) : undefined)
+        (plan, page, info) => track(req, plan, page, info), signal)
+      signal.throwIfAborted()
       res.json({ success: true, data })
     } catch (error) {
+      if (client.signal.aborted) return
+      if (deadline.aborted) return res.status(504).json({ success: false, error: '获取播放地址超时，请稍后重试' })
       const badInput = error.status === 400
       res.status(badInput ? 400 : 502).json({ success: false,
         error: badInput ? error.message : '暂时获取不到直连地址，请重试' })
+    } finally {
+      res.off('close', closed)
     }
   })
 
@@ -122,6 +163,11 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
       return res.status(404).json({ success: false, error: '文件不存在或已过期' })
     }
     res.set('Cache-Control', 'private, no-store')
+    res.once('finish', () => {
+      if (res.statusCode !== 200 || file.counted) return
+      file.counted = true
+      logDownload?.(req, { title: file.fileName }, loginSessions)
+    })
     res.download(file.filePath, file.fileName)
   })
 

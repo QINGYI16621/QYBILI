@@ -63,6 +63,10 @@ test('新版扫码从轮询响应头建会话，刷新保留账号与会员，�
   assert.doesNotMatch(local + JSON.stringify(body), /SESSDATA|secret|one-use|unused-token|value%2C/)
   const cookie = local.split(';')[0]
   const status = await readStatus(cookie)
+  for (const key of ['sample', 'old']) {
+    const response = await fetch(base + 'status', { headers: { cookie, 'X-QY-QR': key } })
+    assert.equal((await response.json()).qrMatched, key === 'sample')
+  }
   assert.equal(status.isLoggedIn, true)
   assert.equal(status.userInfo.name, '扫码测试')
   assert.equal(status.userInfo.mid, 1234)

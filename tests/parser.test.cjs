@@ -440,3 +440,41 @@ test('解析阶段取消可立即释放槽位，重复取消无副作用', async
   const progress = await (await fetch(base + '/api/download-progress/' + taskId)).json()
   assert.equal(progress.data.status, 'cancelled')
 })
+
+test('手动分轨不重复请求直链，普通模式 HTML5 502 仍能找分轨，网页关闭音频选项', async t => {
+  const caps = async () => (await (await fetch(base + '/api/bilibili/capabilities')).json()).audio
+  assert.equal(await caps(), true)
+  app.locals.desktop = false
+  t.after(() => { app.locals.desktop = true })
+  assert.equal(await caps(), false)
+  const cdn = 'https://example.bilivideo.com/'
+  let html = 0, valid = true
+  axios.get = async (path, config) => {
+    assert.ok(config.signal)
+    if (path.endsWith('/view')) return { data: { code: 0, data: info } }
+    if (config.params.platform === 'html5') {
+      html++
+      throw Object.assign(Error('upstream'), { response: { status: 502 } })
+    }
+    const dash = { duration: 5,
+      video: [{ id: 80, codecs: 'avc1', baseUrl: cdn + 'v' }],
+      audio: valid ? [{ codecs: 'mp4a.40.2', baseUrl: cdn + 'a' }] : [] }
+    return { data: { code: 0, data: { dash } } }
+  }
+  const fetchPlan = async browserMux => (await (await post('/api/bilibili/local-download', { url, browserMux })).json())
+  assert.equal((await fetchPlan('only')).data.mode, 'mux')
+  assert.equal(html, 0)
+  assert.equal((await fetchPlan(true)).data.mode, 'mux')
+  assert.equal(html, 1)
+  valid = false
+  assert.match((await fetchPlan('only')).error, /没有可合并/)
+  assert.equal(html, 1)
+})
+
+test('缺失 ZIP 不回退到 SPA，已构建的扩展带正确的压缩包头', async () => {
+  assert.equal((await fetch(base + '/missing-package.zip')).status, 404)
+  if (!require('node:fs').existsSync('dist/QYBILI-Direct.zip')) return
+  const res = await fetch(base + '/QYBILI-Direct.zip')
+  assert.match(res.headers.get('content-type'), /application\/zip/)
+  assert.equal(Buffer.from(await res.arrayBuffer()).readUInt32LE(), 0x04034b50)
+})

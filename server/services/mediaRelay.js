@@ -53,7 +53,7 @@ function createMediaRelay({ origin, budget, speed = 1024 ** 2, now = Date.now, r
     for (const [id, job] of tickets) {
       if (job.expires <= now() && !job.streams) tickets.delete(id)
     }
-    if (tickets.size >= 512) return plan
+    if (tickets.size >= 512) return { ...plan, relayBusy: true }
     const tracks = plan.mode === 'mux' ? { video: plan.video, audio: plan.audio } : { file: plan.urls }
     const key = randomBytes(24).toString('hex')
     tickets.set(key, {
@@ -146,7 +146,12 @@ function createMediaRelay({ origin, budget, speed = 1024 ** 2, now = Date.now, r
       }
     }
   }
-  return { issue, serve }
+  // 由下载计划的完成回执释放。进行中的请求持有自己的引用，直到 finally 结算。
+  function release(req, key) {
+    const job = tickets.get(key)
+    if (job && job.ip === ipKeyGenerator(req.ip)) tickets.delete(key)
+  }
+  return { issue, serve, release }
 }
 
 function fromEnvironment(env) {

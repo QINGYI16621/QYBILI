@@ -70,20 +70,20 @@
           <span>{{ appStore.formatLabel }}</span>
           <i class="fas fa-chevron-down" aria-hidden="true"></i>
           <select v-model="appStore.format" aria-label="下载内容">
-            <option v-for="opt in FORMAT_OPTIONS" :key="opt.value" :value="opt.value">
+            <option v-for="opt in formats" :key="opt.value" :value="opt.value">
               {{ opt.value === 'video+audio' ? '完整视频' : opt.label }}
             </option>
           </select>
         </div>
         <div v-else class="custom-select" ref="formatRef">
           <div class="custom-select__trigger" @click.stop="formatOpen = !formatOpen">
-            {{ FORMAT_OPTIONS.find(o => o.value === appStore.format)?.label || '完整' }}
+            {{ formats.find(o => o.value === appStore.format)?.label || '完整' }}
             <i class="fas fa-chevron-down" :class="{ rotated: formatOpen }"></i>
           </div>
           <Transition name="dropdown">
             <div v-if="formatOpen" class="custom-select__menu">
               <div
-                v-for="opt in FORMAT_OPTIONS" :key="opt.value"
+                v-for="opt in formats" :key="opt.value"
                 class="custom-select__item"
                 :class="{ active: appStore.format === opt.value }"
                 @click="appStore.format = opt.value; formatOpen = false"
@@ -131,15 +131,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useVideoStore } from '@/stores/video'
+import api from '@/services/api'
 import { FORMAT_OPTIONS } from '@/types/video'
 import type { HistoryItem } from '@/types/video'
 import QualitySelector from '@/components/video/QualitySelector.vue'
 
 const appStore = useAppStore()
 const videoStore = useVideoStore()
+const audioEnabled = ref(false)
+const formats = computed(() => FORMAT_OPTIONS.filter(opt => opt.value !== 'audio' || audioEnabled.value))
+const restoreAudio = appStore.format === 'audio'
+if (restoreAudio) appStore.setFormat('video+audio')
+if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+  void api.get('/api/bilibili/capabilities').then(({ data }) => {
+    audioEnabled.value = data.audio === true
+    if (audioEnabled.value && restoreAudio && appStore.format === 'video+audio') appStore.setFormat('audio')
+  }).catch(() => {})
+}
 
 const emit = defineEmits<{
   (e: 'showLogin'): void
@@ -280,12 +291,12 @@ function updateLayout() {
 
 watch(() => videoStore.inputUrl, (url, previous) => {
   // 追加或改写链接后必须重新解析，不能误下载上一次的结果。
-  if (compact.value && !videoStore.isLoading && url.trim() !== previous.trim() &&
-    (videoStore.currentResult || videoStore.hasBatchResults || videoStore.hasBatchErrors || videoStore.error)) {
+  if (url.trim() !== previous.trim() &&
+    (videoStore.isLoading || videoStore.currentResult || videoStore.hasBatchResults || videoStore.hasBatchErrors || videoStore.error)) {
     videoStore.clearResult()
   }
-  autoResize()
-}, { flush: 'post' })
+  void nextTick(autoResize)
+}, { flush: 'sync' })
 
 onMounted(() => {
   autoResize()

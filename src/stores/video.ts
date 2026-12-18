@@ -14,6 +14,7 @@ interface BatchError {
 }
 
 interface VideoState {
+  revision: number
   currentResult: VideoData | null
   batchResults: VideoData[]
   batchErrors: BatchError[]       // 失败条目
@@ -26,6 +27,7 @@ interface VideoState {
 
 export const useVideoStore = defineStore('video', {
   state: (): VideoState => ({
+    revision: 0,
     currentResult: null,
     batchResults: [],
     batchErrors: [],
@@ -54,25 +56,29 @@ export const useVideoStore = defineStore('video', {
   actions: {
     /** 解析单个视频 */
     async parseVideo(url: string) {
-      this.isLoading = true
       this.clearResult()
+      const revision = this.revision
+      this.isLoading = true
 
       try {
         const result = await bilibiliApi.parseVideo(url)
+        if (revision !== this.revision) return
         this.currentResult = result
         this.addToHistory(result.url || url, result)
         return result
       } catch (e: unknown) {
+        if (revision !== this.revision) return
         this.error = e instanceof Error ? e.message : '解析失败'
         throw e
       } finally {
-        this.isLoading = false
+        if (revision === this.revision) this.isLoading = false
       }
     },
 
     /** 批量解析（保留失败项，支持去重） */
     async parseBatch(urls: string[]) {
       this.clearResult()
+      const revision = this.revision
       const uniqueUrls = [...new Set(urls.map(u => u.trim()).filter(Boolean))]
       if (uniqueUrls.length > 50) {
         this.error = '单次最多解析 50 个链接，请分批提交'
@@ -86,18 +92,20 @@ export const useVideoStore = defineStore('video', {
           const chunk = uniqueUrls.slice(i, i + 6)
           try {
             const { results } = await bilibiliApi.parseBatch(chunk)
+            if (revision !== this.revision) return
             for (const r of results) {
               if (r.success && r.data) this.batchResults.push(r.data)
               else this.batchErrors.push({ url: r.url, error: r.error || '解析失败', retryable: r.retryable !== false })
             }
           } catch (e) {
+            if (revision !== this.revision) return
             const error = e instanceof Error ? e.message : '批量解析失败'
             for (const url of chunk) this.batchErrors.push({ url, error, retryable: true })
           }
           this.batchProgress = { done: i + chunk.length, total: uniqueUrls.length }
         }
       } finally {
-        this.isLoading = false
+        if (revision === this.revision) this.isLoading = false
       }
     },
 
@@ -116,37 +124,43 @@ export const useVideoStore = defineStore('video', {
 
     /** 收藏夹 */
     async parseFavorites(id: string) {
-      this.isLoading = true
       this.clearResult()
+      const revision = this.revision
+      this.isLoading = true
 
       try {
         const results = await bilibiliApi.getFavorites(id)
+        if (revision !== this.revision) return
         this.batchResults = results
         if (!results.length) this.error = '没有找到可用的视频'
         return results
       } catch (e: unknown) {
+        if (revision !== this.revision) return
         this.error = e instanceof Error ? e.message : '收藏夹解析失败'
         throw e
       } finally {
-        this.isLoading = false
+        if (revision === this.revision) this.isLoading = false
       }
     },
 
     /** 用户投稿 */
     async parseUserVideos(uid: string) {
-      this.isLoading = true
       this.clearResult()
+      const revision = this.revision
+      this.isLoading = true
 
       try {
         const results = await bilibiliApi.getUserVideos(uid)
+        if (revision !== this.revision) return
         this.batchResults = results
         if (!results.length) this.error = '没有找到可用的视频'
         return results
       } catch (e: unknown) {
+        if (revision !== this.revision) return
         this.error = e instanceof Error ? e.message : '用户投稿解析失败'
         throw e
       } finally {
-        this.isLoading = false
+        if (revision === this.revision) this.isLoading = false
       }
     },
 
@@ -228,6 +242,8 @@ export const useVideoStore = defineStore('video', {
 
     /** 清空结果 */
     clearResult() {
+      this.revision++
+      this.isLoading = false
       this.currentResult = null
       this.batchResults = []
       this.batchErrors = []
