@@ -147,6 +147,35 @@ test('中转响应意外截断只补齐缺失部分，完整轨道不再传输',
   assert.deepEqual(starts, { video: [0, 8192], audio: [0] })
 })
 
+test('低速中转持续收到字节时，首个分块用时超过 45 秒仍完成合并', options, async t => {
+  const data = { video: new Uint8Array(await video.arrayBuffer()), audio: new Uint8Array(await audio.arrayBuffer()) }
+  let elapsed = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(global, 'fetch', async (input, init) => {
+    if (input !== '/api/media-relay') return new Response(null, { status: 403 })
+    const bytes = data[new Headers(init.headers).get('x-qy-track')]
+    let offset = 0
+    const body = new ReadableStream({
+      async pull(controller) {
+        await new Promise(resolve => setImmediate(resolve))
+        t.mock.timers.tick(6000)
+        elapsed += 6000
+        const next = Math.min(bytes.length, offset + Math.ceil(bytes.length / 10))
+        controller.enqueue(bytes.slice(offset, next))
+        offset = next
+        if (offset === bytes.length) controller.close()
+      },
+    })
+    return new Response(body, { status: 206, headers: {
+      'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length,
+    } })
+  })
+  const stream = await openMux({ ...plan, relayToken: 'temporary' }, signal(), noop, noop)
+  const out = await new Response(stream).arrayBuffer()
+  assert.ok(elapsed > 90000)
+  assert.ok(out.byteLength > video.size)
+})
+
 test('拿不到分轨、音频文件选错和取消均不生成成功记录', options, async t => {
   const done = []
   const finish = state => done.push(state)

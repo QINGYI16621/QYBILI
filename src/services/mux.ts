@@ -13,7 +13,7 @@ const MiB = 1024 * 1024
 
 // 网络预读器在媒体源可随机读取时会多次打开从某个字节到文件尾的请求。
 // 中转按固定块精确请求，每轨保留至多三个块（含尾部索引块），复用尚未结束的同块请求。
-function relaySource(url: string, fetchFn: typeof fetch) {
+function relaySource(url: string, fetchFn: typeof fetch, onData: () => void) {
   const controller = new AbortController()
   const blockSize = 2 * MiB
   const blocks = new Map<number, Promise<Uint8Array>>()
@@ -46,6 +46,7 @@ function relaySource(url: string, fetchFn: typeof fetch) {
             if (next.done) throw new TypeError('中转分块不完整')
             data.set(next.value, offset)
             offset += next.value.length
+            if (next.value.length) onData()
           }
         } finally { reader.releaseLock() }
         return data
@@ -110,7 +111,8 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
     input.dispose()
   }
   let stopped = false
-  let timeout: ReturnType<typeof setTimeout>
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let failure = '合并中断，请检查文件或网络后重试'
   const pipe = new TransformStream<Uint8Array, Uint8Array>()
   const writer = pipe.writable.getWriter()
   const reader = pipe.readable.getReader()
@@ -119,6 +121,15 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
     clearTimeout(timeout)
     signal.removeEventListener('abort', abort)
     inputs.forEach(release)
+  }
+  // 只对连续收不到数据的时段计时，低带宽设备接收一个分块可能需要超过 45 秒。
+  function armTimeout() {
+    clearTimeout(timeout)
+    timeout = setTimeout(() => {
+      failure = '读取音视频轨超时，请重试'
+      stop()
+      void writer.abort(new Error(failure)).catch(() => {})
+    }, 45000)
   }
   const abort = () => {
     stop()
@@ -136,15 +147,23 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
       signal.throwIfAborted()
       if (stopped) break
       const options = { maxCacheSize: 8 * MiB, handleUnhandledError: () => {} }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const progress = () => {
+        if (stopped) return
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = setTimeout(() => release(input), 45000)
+        } else if (timeout !== undefined) armTimeout()
+      }
       const source = typeof src === 'string'
-        ? relayed && fetchFn ? relaySource(src, fetchFn) : new UrlSource(src, {
+        ? relayed && fetchFn ? relaySource(src, fetchFn, progress) : new UrlSource(src, {
           ...options, parallelism: 1, getRetryDelay: () => null, fetchFn,
           requestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' },
         })
         : new BlobSource(src, options)
       const input = new Input({ formats: [MP4], source })
       inputs.add(input)
-      const timer = setTimeout(() => release(input), relayed ? 45000 : 12000)
+      timer = setTimeout(() => release(input), relayed ? 45000 : 12000)
       try {
         const track = kind === 'video' ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack()
         if (!track || await track.getCodec() !== (kind === 'video' ? 'avc' : 'aac')) throw new Error()
@@ -157,7 +176,10 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
       } catch (error) {
         if (relayed && error instanceof RelayError) relayError = error
         release(input)
-      } finally { clearTimeout(timer) }
+      } finally {
+        clearTimeout(timer)
+        timer = undefined
+      }
     }
     signal.throwIfAborted()
     if (relayError) throw relayError
@@ -170,7 +192,6 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
     throw error
   })
   let bytes = 0
-  let failure = '合并中断，请检查文件或网络后重试'
   // 等待下游接收每一块数据，避免慢速写盘时无限累积。
   const target = new AppendOnlyStreamTarget(new WritableStream<Uint8Array>({
     async write(chunk) {
@@ -232,11 +253,7 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
   }
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      timeout = setTimeout(() => {
-        failure = '读取音视频轨超时，请重试'
-        stop()
-        void writer.abort(new Error(failure)).catch(() => {})
-      }, 45000)
+      armTimeout()
       try {
         const part = await reader.read()
         if (signal.aborted) throw signal.reason
@@ -247,7 +264,10 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
       } catch {
         controller.error(signal.aborted ? signal.reason : new Error(failure))
         finish(signal.aborted ? 'cancelled' : 'error', failure)
-      } finally { clearTimeout(timeout) }
+      } finally {
+        clearTimeout(timeout)
+        timeout = undefined
+      }
     },
     cancel() {
       abort()
