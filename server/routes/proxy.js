@@ -6,7 +6,9 @@ const express = require('express')
 const axios = require('axios')
 const { BILIBILI_HEADERS, AVATAR_ALLOWED_HOSTS, isAllowedCdnUrl, getSessionCookies } = require('../helpers/bilibili')
 
-module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo }) {
+const bilibiliService = require('../services/bilibiliService')
+
+module.exports = function createProxyRoutes({ loginSessions }) {
   const router = express.Router()
 
   // 图片代理（防盗链）
@@ -66,36 +68,10 @@ module.exports = function createProxyRoutes({ loginSessions, parseBilibiliVideo 
       }
 
       const cookies = getSessionCookies(req, loginSessions)
-      const bvMatch = url.match(/BV\w+/i)
-      if (!bvMatch) return res.status(400).json({ success: false, error: '无法识别的视频链接' })
-
       const qn = parseInt(req.query.qn) || 80
-      const result = await parseBilibiliVideo(url, cookies)
-
-      const params = { bvid: result.bvid, cid: result.cid, qn, fnval: 4048, fourk: 1 }
-      const headers = { ...BILIBILI_HEADERS }
-      if (cookies) {
-        headers['Cookie'] = typeof cookies === 'string'
-          ? cookies
-          : Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ')
-      }
-
-      const playResp = await axios.get(
-        `https://api.bilibili.com/x/player/playurl?${new URLSearchParams(params)}`,
-        { headers, timeout: 10000 }
-      )
-      if (playResp.data.code !== 0) {
-        return res.status(500).json({ success: false, error: playResp.data.message || 'playurl 失败' })
-      }
-
-      const playData = playResp.data.data
-      let cdnUrl = ''
-      if (playData.dash?.video?.length > 0) {
-        cdnUrl = playData.dash.video[0].baseUrl || playData.dash.video[0].base_url
-      } else if (playData.durl?.length > 0) {
-        cdnUrl = playData.durl[0].url
-      }
-      if (!cdnUrl) return res.status(500).json({ success: false, error: '未获取到视频流 URL' })
+      const result = await bilibiliService.getDirectLinks(url, qn, cookies)
+      const cdnUrl = result.videoUrl
+      if (!isAllowedCdnUrl(cdnUrl)) return res.status(502).json({ success: false, error: '未取得受支持的视频流地址' })
 
       const videoFilename = filename || `${result.title || 'video'}.mp4`
       res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(videoFilename)}"`)

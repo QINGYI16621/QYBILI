@@ -4,7 +4,8 @@
  */
 const express = require('express')
 const axios = require('axios')
-const { BILIBILI_HEADERS, getAuthHeaders, getSessionCookies } = require('../helpers/bilibili')
+const bilibiliService = require('../services/bilibiliService')
+const { getSessionCookies } = require('../helpers/bilibili')
 const multiPlatformService = require('../services/multiPlatformService')
 const ytdlpService = require('../services/ytdlpService')
 const bangumiService = require('../services/bangumiService')
@@ -19,19 +20,15 @@ module.exports = function createParseRoutes({ loginSessions, logDownload }) {
     const link = await resolveInput(url)
     if (!link.startsWith('https://')) return bangumiService.parseBangumi(link, cookies)
     const info = await loadInfo(link, cookies)
-    const headers = cookies ? getAuthHeaders(cookies) : BILIBILI_HEADERS
     const { bvid, cid } = info
     let maxQuality = 0
     const qualities = []
     try {
-      const { data } = await axios.get('https://api.bilibili.com/x/player/playurl', {
-        params: { bvid, cid, qn: 120, fnval: 4048, fourk: 1, platform: 'pc' },
-        headers, timeout: 8000
-      })
+      const data = await bilibiliService.getPlayUrl(bvid, cid, 120, cookies, info.duration)
       const labels = { 127: '8K', 120: '4K', 116: '1080P高帧率', 112: '1080P+', 80: '1080P', 64: '720P', 32: '480P', 16: '360P' }
-      const ids = new Set((data?.data?.dash?.video || []).map(v => v.id).filter(Number.isFinite))
+      const ids = new Set(data.dash.video.map(v => v.id))
       for (const qn of [...ids].sort((a, b) => b - a)) {
-        qualities.push({ qn, label: labels[qn] || String(qn), needVip: qn > 80, needLogin: qn >= 64 })
+        qualities.push({ qn, label: labels[qn] || String(qn), needVip: qn > 80, needLogin: qn > 80 })
       }
       maxQuality = qualities[0]?.qn || 0
     } catch (e) {
@@ -128,9 +125,6 @@ module.exports = function createParseRoutes({ loginSessions, logDownload }) {
       res.status(500).json({ success: false, error: error.message })
     }
   })
-
-  // 暴露 parseBilibiliVideo 供其他路由使用
-  router.parseBilibiliVideo = parseBilibiliVideo
 
   return router
 }

@@ -108,9 +108,9 @@ app.use('/api', parseRouter)
 const createDownloadRoutes = require('./routes/download')
 app.use('/api', createDownloadRoutes(ctx))
 
-// 代理（需要 parseBilibiliVideo 来处理 302 重定向）
+// 代理
 const createProxyRoutes = require('./routes/proxy')
-app.use('/api', createProxyRoutes({ ...ctx, parseBilibiliVideo: parseRouter.parseBilibiliVideo }))
+app.use('/api', createProxyRoutes(ctx))
 
 // 用户数据
 const createUserRoutes = require('./routes/user')

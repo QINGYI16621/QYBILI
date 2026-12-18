@@ -31,11 +31,86 @@ function fixture(qualities = [16, 32, 32]) {
   axios.get = async (path, config) => {
     calls.push([path, config.params])
     if (path.endsWith('/view')) return { data: { code: 0, data: info } }
-    if (path.endsWith('/playurl')) return { data: { code: 0, data: { dash: { video: qualities.map(id => ({ id })) } } } }
+    if (path.endsWith('/playurl')) return { data: { code: 0, data: { timelength: 7000, dash: { video: qualities.map(id => ({ id, baseUrl: 'https://example.bilivideo.com/' + id })) } } } }
     throw new Error('unexpected path')
   }
   return calls
 }
+
+function playFixture(respond) {
+  const calls = []
+  axios.get = async (path, cfg) => {
+    if (path.endsWith('/view')) return { data: { code: 0, data: info } }
+    if (!path.endsWith('/playurl')) throw new Error('unexpected path')
+    calls.push(cfg)
+    return { data: { code: 0, data: respond(cfg) } }
+  }
+  return calls
+}
+
+function streams(...ids) {
+  const video = ids.map(id => ({ id, base_url: 'https://example.bilivideo.com/' + id }))
+  return { timelength: 7000, quality: 64, accept_quality: [120, 80], dash: { duration: 7, video } }
+}
+
+test('游客单条、批量、直链与重定向共用真实 1080P 轨，不读取环境账号', async t => {
+  const original = service.envCookies
+  service.envCookies = { SESSDATA: 'server-test-only' }
+  t.after(() => { service.envCookies = original })
+  const calls = playFixture(({ params }) => params.try_look ? streams(32, 80, 64, 80) : streams(32))
+  const first = (await (await post('/api/parse', { url })).json()).data
+  const batch = await (await post('/api/parse/batch', { urls: [url] })).json()
+  assert.deepEqual(first.qualities.map(q => q.qn), [80, 64, 32])
+  assert.equal(first.qualities[0].needLogin, false)
+  assert.equal(batch.results[0].data.maxQuality, 80)
+  const links = await (await fetch(base + '/api/bilibili/direct-links?url=' + info.bvid)).json()
+  assert.equal(links.data.qn, 80)
+  assert.equal(links.data.videoUrl, 'https://example.bilivideo.com/80')
+  const redirect = await fetch(base + '/api/download/redirect?url=' + info.bvid + '&qn=64', { redirect: 'manual' })
+  assert.equal(redirect.status, 302)
+  assert.equal(redirect.headers.get('location'), 'https://example.bilivideo.com/64')
+  assert.equal(calls.length, 4)
+  for (const { params, headers } of calls) {
+    assert.equal(params.qn, 80)
+    assert.equal(params.try_look, 1)
+    assert.equal(headers.Cookie, undefined)
+  }
+})
+
+test('拒绝标记为预览、时长过短或缺少地址的高清流，改用完整普通轨', async () => {
+  const empty = streams(80)
+  delete empty.dash.video[0].base_url
+  for (const preview of [
+    { ...streams(80), is_preview: 1 },
+    { ...streams(80), timelength: 2000 },
+    { ...streams(80), dash: { ...streams(80).dash, duration: 3 } },
+    { dash: { video: streams(80).dash.video } },
+    empty
+  ]) {
+    const calls = playFixture(({ params }) => params.try_look ? preview : streams(32, 16))
+    const links = await service.getDirectLinks(url + '?p=2', 80)
+    assert.equal(links.qn, 32)
+    assert.deepEqual(calls.map(c => c.params.try_look), [1, undefined])
+    assert.ok(calls.every(c => c.params.cid === 200 && !c.headers.Cookie))
+  }
+})
+test('两次均只有片段时不虚报高清，也不下载试看', async () => {
+  playFixture(() => ({ ...streams(80), timelength: 1000 }))
+  assert.equal((await (await post('/api/parse', { url })).json()).data.maxQuality, 0)
+  await assert.rejects(service.getDirectLinks(url), /完整分集/)
+  assert.deepEqual((await service.parseVideo(url)).downloadLinks, [])
+})
+test('登录态请求保留 4K 和高帧率，不使用游客参数', async () => {
+  const calls = playFixture(() => streams(120, 116, 80))
+  const user = { SESSDATA: 'session-test-only' }
+  assert.equal((await service.getDirectLinks(url, 120, user)).qn, 120)
+  assert.equal((await service.getDirectLinks(url, 116, user)).qn, 116)
+  for (const { params, headers } of calls) {
+    assert.equal(params.qn, 120)
+    assert.equal(params.try_look, undefined)
+    assert.equal(headers.Cookie, 'SESSDATA=session-test-only')
+  }
+})
 
 test('识别分享文案、移动端、大小写敏感 BV、AV、番剧', () => {
   assert.equal(canonical('分享 https://m.bilibili.com/video/bv17x411w7KC/?x=1&p=2。'), url + '?p=2')

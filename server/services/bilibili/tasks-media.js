@@ -67,38 +67,11 @@ module.exports = {
       try {
           console.log('开始下载 B站视频（无音频）:', { url, qn, hasLogin: !!cookies });
 
-          // 获取视频信息
-          const videoInfo = await this.getVideoInfo(url, cookies);
-          const bvid = videoInfo.bvid;
-          const cid = videoInfo.cid;
-
-          if (!cid) {
-              throw new Error('无法获取视频 CID');
-          }
-
-          // 获取播放地址
-          const playData = await this.getPlayUrl(bvid, cid, qn, cookies);
-
-          if (!playData || !playData.dash) {
-              throw new Error('无法获取视频流信息');
-          }
-
-          const { video: videos } = playData.dash;
-
-          // 选择对应画质的视频流
-          let selectedVideo = videos.find(v => v.id === qn);
-          if (!selectedVideo) {
-              // 如果没有精确匹配，选择最接近的
-              selectedVideo = videos.reduce((prev, curr) => {
-                  return Math.abs(curr.id - qn) < Math.abs(prev.id - qn) ? curr : prev;
-              });
-          }
-
-          const videoUrl = selectedVideo.baseUrl || selectedVideo.base_url;
+          const { videoUrl, title } = await this.getDirectLinks(url, qn, cookies);
 
           // 生成文件名
           const timestamp = require('node:crypto').randomUUID();
-          const safeTitle = (videoInfo.title || 'video').replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
+          const safeTitle = (title || 'video').replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
           const videoFile = path.join(this.downloadDir, `${timestamp}_video.m4s`);
 
           // 下载视频流
@@ -135,7 +108,7 @@ module.exports = {
           let videoInfo, playData;
           if (link.startsWith('https://')) {
               videoInfo = await this.getVideoInfo(link, cookies);
-              playData = await this.getPlayUrl(videoInfo.bvid, videoInfo.cid, qn, cookies);
+              playData = await this.getPlayUrl(videoInfo.bvid, videoInfo.cid, qn, cookies, videoInfo.duration);
           } else {
               const bangumi = require('../bangumiService');
               const { season, ep } = await bangumi.resolveEpisode(link, cookies);
