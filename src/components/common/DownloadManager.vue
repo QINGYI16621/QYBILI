@@ -14,6 +14,7 @@
           </div>
 
           <div class="dm-body">
+            <ExtensionHint />
             <details class="local-mux" @toggle="muxOpen = ($event.target as HTMLDetailsElement).open">
               <summary>合并本地音视频</summary>
               <form @submit.prevent="merge">
@@ -92,6 +93,7 @@ import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDownloadStore } from '@/stores/download'
 import { QUALITY_MAP } from '@/types/video'
+import ExtensionHint from './ExtensionHint.vue'
 const authStore = useAuthStore()
 const downloadStore = useDownloadStore()
 const video = ref<File>()

@@ -70,6 +70,79 @@ test('网页读取跨域分轨，主地址 403 时用备用地址，跳过非 CD
   await assert.rejects(new Response(short).arrayBuffer(), /时长/)
 })
 
+test('已直连的分轨遇到网络中断从缺失字节续读，不重复下载音频或启动中转', options, async t => {
+  const calls = { video: [], audio: [] }
+  const bytes = new Uint8Array(await video.arrayBuffer())
+  t.mock.method(global, 'fetch', async (input, init) => {
+    assert.notEqual(input, '/api/media-relay')
+    const kind = String(input) === url + 'a.m4s' ? 'audio' : 'video'
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, 'error')
+    const range = new Headers(init.headers).get('range')
+    const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(range)
+    const start = Number(first)
+    assert.ok(Number(last) - start < 256 * 1024)
+    calls[kind].push(start)
+    const file = kind === 'audio' ? audio : video
+    let sent = false
+    const body = kind === 'video' && !start ? new ReadableStream({
+      pull(controller) {
+        if (sent) controller.error(new TypeError('connection reset'))
+        else controller.enqueue(bytes.slice(0, 8192))
+        sent = true
+      },
+    }) : file.slice(start, Number(last) + 1)
+    return new Response(body, { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + Math.min(Number(last), file.size - 1) + '/' + file.size,
+    } })
+  })
+  const stream = await openMux({ ...plan, audio: [url + 'a.m4s'], video: [url + 'v.m4s?x=1'], relayToken: 'temporary' }, signal(), noop, noop)
+  assert.ok((await new Response(stream).arrayBuffer()).byteLength > video.size)
+  assert.deepEqual(calls.audio, [0])
+  assert.deepEqual(calls.video.slice(0, 2), [0, 8192])
+  assert.ok(calls.video.includes(256 * 1024))
+})
+
+test('跨域未公开 Content-Range 时回到普通直连，不能将第一块误判为完整视频', options, async t => {
+  const ranges = []
+  t.mock.method(global, 'fetch', async (input, init) => {
+    assert.notEqual(input, '/api/media-relay')
+    const file = String(input).endsWith('a.m4s') ? audio : video
+    const range = new Headers(init.headers).get('Range')
+    ranges.push(range)
+    const [, start, end] = /^bytes=(\d+)-(\d*)$/.exec(range)
+    const body = file.slice(Number(start), end ? Number(end) + 1 : undefined)
+    return new Response(body, { status: 206, headers: { 'Content-Length': String(body.size) } })
+  })
+  const stream = await openMux({ ...plan, audio: [url + 'a.m4s'], video: [url + 'v.m4s'], relayToken: 'temporary' }, signal(), noop, noop)
+  assert.ok((await new Response(stream).arrayBuffer()).byteLength > video.size)
+  assert.equal(ranges.filter(r => r === 'bytes=0-262143').length, 2)
+  assert.equal(ranges.filter(r => r === 'bytes=0-').length, 2)
+})
+
+test('直连分块等待期间取消，立即停止两个请求，不重试也不中转', options, async t => {
+  const controller = new AbortController()
+  let started = 0, aborted = 0
+  const ready = Promise.withResolvers()
+  t.mock.method(global, 'fetch', async (input, init) => {
+    assert.notEqual(input, '/api/media-relay')
+    return new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => {
+        aborted++
+        reject(init.signal.reason)
+      }, { once: true })
+      if (++started === 2) ready.resolve()
+    })
+  })
+  const pending = openMux({ ...plan, audio: [url + 'a.m4s'], video: [url + 'v.m4s'], relayToken: 'temporary' },
+    controller.signal, noop, noop)
+  await ready.promise
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(started, 2)
+  assert.equal(aborted, 2)
+})
+
 test('仅被拒绝的轨道使用流式中转，音频保持直连，超额时反馈用户', options, async t => {
   const relays = []
   let exceeded = false

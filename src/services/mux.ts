@@ -12,10 +12,10 @@ type Finish = (state: 'done' | 'error' | 'cancelled', message?: string, bytes?: 
 const MiB = 1024 * 1024
 
 // 网络预读器在媒体源可随机读取时会多次打开从某个字节到文件尾的请求。
-// 中转按固定块精确请求，每轨保留至多三个块（含尾部索引块），复用尚未结束的同块请求。
-function relaySource(url: string, fetchFn: typeof fetch, onData: () => void) {
+// 中转与支持 Range 的 B 站分轨按固定块精确请求，每轨保留至多三个块（含尾部索引块），复用尚未结束的同块请求。
+function rangeSource(url: string, fetchFn: typeof fetch, onData: () => void, relayed: boolean) {
   const controller = new AbortController()
-  const blockSize = 2 * MiB
+  const blockSize = relayed ? 2 * MiB : 256 * 1024
   const blocks = new Map<number, Promise<Uint8Array>>()
   let size = 0
   let failure: unknown
@@ -25,9 +25,20 @@ function relaySource(url: string, fetchFn: typeof fetch, onData: () => void) {
     for (let attempt = 0; ; attempt++) {
       const start = pos + offset
       const last = Math.min(pos + blockSize, size || Infinity) - 1
+      // 中转保留原有的低速超时策略。直连无响应时断开该次请求，保留已收到的字节。
+      const attemptController = new AbortController()
+      const abort = () => attemptController.abort()
+      const reset = () => {
+        clearTimeout(timer)
+        if (!relayed) timer = setTimeout(abort, 9000)
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      controller.signal.addEventListener('abort', abort, { once: true })
+      reset()
       try {
         const response = await fetchFn(url, {
-          signal: controller.signal,
+          mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
+          signal: attemptController.signal,
           headers: { Range: 'bytes=' + start + '-' + last },
         })
         const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '')
@@ -35,7 +46,7 @@ function relaySource(url: string, fetchFn: typeof fetch, onData: () => void) {
         if (!response.body || response.status !== 206 || !m || !Number.isSafeInteger(total) || total <= start ||
             (size && size !== total) || Number(m[1]) !== start || Number(m[2]) !== Math.min(last, total - 1)) {
           await response.body?.cancel()
-          throw new Error('中转分块范围不正确')
+          throw new Error('音视频分块范围不正确')
         }
         size = total
         data ??= new Uint8Array(Number(m[2]) + 1 - pos)
@@ -43,20 +54,26 @@ function relaySource(url: string, fetchFn: typeof fetch, onData: () => void) {
         try {
           while (offset < data.length) {
             const next = await reader.read()
-            if (next.done) throw new TypeError('中转分块不完整')
+            if (next.done) throw new TypeError('音视频分块不完整')
             data.set(next.value, offset)
             offset += next.value.length
-            if (next.value.length) onData()
+            if (next.value.length) { reset(); onData() }
           }
         } finally { reader.releaseLock() }
         return data
       } catch (error) {
         // 只续传断线分块的剩余部分。限额、权限、取消、范围错误均不重试。
         controller.signal.throwIfAborted()
-        if (attempt >= 2 || !(error instanceof TypeError || (error instanceof RelayError && error.status === 502))) throw error
-        await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 400))
-        controller.signal.throwIfAborted()
+        const retryable = attemptController.signal.aborted || (error instanceof TypeError && (relayed || size > 0))
+          || (error instanceof RelayError && error.status === 502)
+        if (attempt >= (relayed ? 2 : 4) || !retryable) throw error
+      } finally {
+        clearTimeout(timer)
+        controller.signal.removeEventListener('abort', abort)
+        abort()
       }
+      await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 400))
+      controller.signal.throwIfAborted()
     }
   }
   function block(start: number) {
@@ -143,7 +160,8 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
       ? [{ url: plan.files[kind === 'video' ? 0 : 1], fetchFn: undefined, relayed: false }]
       : mediaAttempts(plan[kind].slice(0, 4), kind, plan.relayToken, notifyRelay)
     let relayError: RelayError | undefined
-    for (const { url: src, fetchFn, relayed } of sources) {
+    for (const candidate of sources) {
+      const { url: src, fetchFn, relayed } = candidate
       signal.throwIfAborted()
       if (stopped) break
       const options = { maxCacheSize: 8 * MiB, handleUnhandledError: () => {} }
@@ -155,15 +173,16 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
           timer = setTimeout(() => release(input), 45000)
         } else if (timeout !== undefined) armTimeout()
       }
+      const chunked = relayed || ('bounded' in candidate && candidate.bounded)
       const source = typeof src === 'string'
-        ? relayed && fetchFn ? relaySource(src, fetchFn, progress) : new UrlSource(src, {
+        ? chunked && fetchFn ? rangeSource(src, fetchFn, progress, relayed) : new UrlSource(src, {
           ...options, parallelism: 1, getRetryDelay: () => null, fetchFn,
           requestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' },
         })
         : new BlobSource(src, options)
       const input = new Input({ formats: [MP4], source })
       inputs.add(input)
-      timer = setTimeout(() => release(input), relayed ? 45000 : 12000)
+      timer = setTimeout(() => release(input), chunked ? 45000 : 12000)
       try {
         const track = kind === 'video' ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack()
         if (!track || await track.getCodec() !== (kind === 'video' ? 'avc' : 'aac')) throw new Error()

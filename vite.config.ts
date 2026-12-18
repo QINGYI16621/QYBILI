@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
+import { directExtension } from './scripts/package-extension.ts'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), directExtension()],
   resolve: {
     alias: {
       '@': resolve(import.meta.dirname, 'src'),

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>QYBILI 直连助手</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; width: 320px; padding: 20px; background: #121824; color: #f6f8ff; font: 13px/1.7 system-ui, sans-serif }
+  header { display: flex; gap: 10px; align-items: center }
+  h1 { font-size: 17px; margin: 0 }
+  #version { margin-left: auto; font-size: 12px; color: #afbcd3 }
+  section { margin: 18px 0; padding: 14px; background: #1d283a; border-radius: 12px }
+  strong { color: #ffd8a1; font-size: 14px }
+  strong.ready { color: #73e4c3 }
+  strong::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin: 0 8px 2px 0 }
+  p { color: #c4cee0; margin: 6px 0 0 }
+  a { display: block; text-align: center; border-radius: 10px; padding: 10px; background: #ff9eb8; color: #261221; text-decoration: none; font-weight: 650 }
+  a:hover { background: #ffbbce }
+  footer { margin-top: 14px; font-size: 12px; color: #afbcd3 }
+</style>
+<header><img src="32.png" alt="" width="32" height="32"><h1>QYBILI 直连助手</h1><span id="version"></span></header>
+<section>
+  <strong id="status" role="status">检查扩展权限中</strong>
+  <p id="hint">请在扩展管理页检查网站访问权限。</p>
+</section>
+<a href="https://bili.qingyi.shop/" target="_blank" rel="noopener noreferrer">打开 QYBILI ↗</a>
+<footer>仅为本站的 B 站媒体直连补充来源信息。若直连仍返回 403，网页可能启用限速中转。</footer>
+<script src="popup.js"></script>
+</html>

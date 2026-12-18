@@ -1,0 +1,19 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "condition": {
+      "initiatorDomains": ["bili.qingyi.shop"],
+      "requestDomains": ["bilivideo.com", "bilivideo.cn"],
+      "regexFilter": "^https://([a-z0-9-]+\\.)*bilivideo\\.(com|cn)/[^?#]+\\.(mp4|m4s|m4a)(\\?|$)",
+      "resourceTypes": ["xmlhttprequest"],
+      "requestMethods": ["get"]
+    },
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://www.bilibili.com/" }
+      ]
+    }
+  }
+]

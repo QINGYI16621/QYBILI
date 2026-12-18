@@ -63,6 +63,8 @@
             </button>
           </div>
         </template>
+        <ExtensionHint v-if="!videoStore.isLoading && !videoStore.error && (videoStore.currentResult || videoStore.hasBatchResults)
+          && appStore.format === 'video+audio' && appStore.videoFormat === 'mp4'" />
       </div>
 
       <!-- 桌面固定在底部，触控布局放到结果前面 -->
@@ -87,6 +89,7 @@ import { useDownloadStore } from '@/stores/download'
 import { useAppStore } from '@/stores/app'
 import SearchBox from '@/components/video/SearchBox.vue'
 import ResultRow from '@/components/video/ResultRow.vue'
+import ExtensionHint from '@/components/common/ExtensionHint.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import LoginModal from '@/components/common/LoginModal.vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
