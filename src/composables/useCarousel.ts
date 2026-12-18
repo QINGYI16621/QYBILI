@@ -95,8 +95,12 @@ export function useCarousel() {
   function pause() { isPaused.value = true }
   function resume() { isPaused.value = false }
 
-  function startAutoplay() {
+  // 手机首屏只加载一张背景图，避免每分钟消耗流量；桌面隐藏标签页时也暂停。
+  const autoplay = window.matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)')
+
+  function updateAutoplay() {
     stopAutoplay()
+    if (!autoplay.matches || document.hidden) return
     timer = setInterval(() => {
       if (!isPaused.value) {
         loadNext()
@@ -129,11 +133,15 @@ export function useCarousel() {
 
   onMounted(() => {
     loadNext()
-    startAutoplay()
+    autoplay.addEventListener('change', updateAutoplay)
+    document.addEventListener('visibilitychange', updateAutoplay)
+    updateAutoplay()
     console.log('背景轮播已初始化：静态图片模式')
   })
 
   onUnmounted(() => {
+    autoplay.removeEventListener('change', updateAutoplay)
+    document.removeEventListener('visibilitychange', updateAutoplay)
     stopAutoplay()
   })
 

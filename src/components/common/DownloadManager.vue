@@ -9,7 +9,7 @@
             <span v-if="pendingCount > 0" class="dm-queued"><i class="fas fa-clock"></i> {{ pendingCount }} 个排队中</span>
             <div class="dm-head__right">
               <button v-if="downloadStore.completedCount" class="text-sm text-danger" @click="downloadStore.clearFinished">清除已完成 ({{ downloadStore.completedCount }})</button>
-              <button class="dm-close" @click="downloadStore.togglePanel">✕</button>
+              <button class="dm-close" aria-label="关闭下载管理" @click="downloadStore.togglePanel">✕</button>
             </div>
           </div>
 
@@ -40,7 +40,7 @@
                 <div class="dm-task__status">
                   <i v-if="task.status === 'completed'" class="fas fa-check-circle s-done"></i>
                   <button v-if="task.status === 'completed' && task.downloadUrl" class="dm-redownload" @click="downloadStore.triggerBrowserDownload(task.downloadUrl, task.filename)" title="重新下载">
-                    <i class="fas fa-download"></i>
+                    <i class="fas fa-download"></i><span>重新保存</span>
                   </button>
                   <button v-else-if="task.status === 'completed' && task.browser" class="dm-option" @click="downloadStore.retryTask(task.id)">重新获取</button>
                   <template v-else-if="task.status === 'error' || task.status === 'cancelled'">
@@ -57,6 +57,9 @@
             </TransitionGroup>
           </div>
 
+          <button v-if="!authStore.isLoggedIn" class="dm-profile" @click="downloadStore.togglePanel(); authStore.toggleProfile()">
+            <i class="fas fa-user-circle"></i> 我的下载统计
+          </button>
           <!-- 底部统计 -->
           <div v-if="downloadStore.downloadStats.totalCount > 0" class="dm-stats">
             <span><i class="fas fa-chart-bar"></i> 累计 {{ downloadStore.downloadStats.totalCount }} 次</span>
@@ -70,8 +73,10 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { useDownloadStore } from '@/stores/download'
 import { QUALITY_MAP } from '@/types/video'
+const authStore = useAuthStore()
 const downloadStore = useDownloadStore()
 const pendingCount = computed(() => downloadStore.pendingCount)
 function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
@@ -127,7 +132,9 @@ function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
   @include mobile {
     width: 100vw;
     max-width: 100vw;
-    height: 60vh;
+    height: 72vh;
+    height: min(620px, 82dvh);
+    padding-left: env(safe-area-inset-left);
     position: fixed;
     bottom: 0;
     left: 0;
@@ -278,4 +285,43 @@ function qualityLabel(qn: number) { return QUALITY_MAP[qn] || `${qn}` }
 .task-anim-leave-active { transition: all 0.15s ease; }
 .task-anim-enter-from { opacity: 0; transform: translateY(-8px); }
 .task-anim-leave-to { opacity: 0; transform: scale(0.95); }
+
+.dm-profile, .dm-redownload span { display: none; }
+
+@include compact {
+  .dm-panel {
+    max-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-right: env(safe-area-inset-right);
+  }
+  .dm-head {
+    padding: 6px 8px 6px 14px;
+    flex-wrap: wrap;
+    &__right { margin-left: auto; }
+    button { min-height: 44px; }
+  }
+  .dm-queued { order: 1; flex-basis: 100%; }
+  .dm-close { width: 44px; }
+  .dm-body { overscroll-behavior: contain; }
+  .dm-redownload {
+    width: auto;
+    gap: 6px;
+    span { display: inline; }
+  }
+  .dm-profile {
+    @include btn-reset;
+    min-height: 44px;
+    color: #79d5fa;
+    font-size: 14px;
+  }
+  .dm-task {
+    &__info { flex-wrap: wrap; font-size: 13px; overflow-wrap: anywhere; }
+    &__status { flex-wrap: wrap; }
+    &__status button { min-width: 44px; min-height: 44px; font-size: 14px; }
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .dm-panel { padding-top: env(safe-area-inset-top); }
+}
 </style>

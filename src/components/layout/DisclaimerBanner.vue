@@ -4,7 +4,7 @@
       <div class="disclaimer-bar__track">
         <span class="disclaimer-bar__text">
           <i class="fas fa-shield-alt disclaimer-bar__icon"></i>
-          本工具仅供学习交流 · 内容版权归原作者所有 · 使用即表示同意服务条款
+          本工具仅供学习交流 · 内容版权归原作者所有<span class="disclaimer-bar__terms">使用即表示同意服务条款</span>
         </span>
         <span class="disclaimer-bar__text" aria-hidden="true">
           <i class="fas fa-shield-alt disclaimer-bar__icon"></i>
@@ -49,6 +49,8 @@
     }
   }
 
+  &__terms::before { content: ' · '; }
+
   &__icon {
     font-size: 0.7em;
     opacity: 0.55;
@@ -66,7 +68,20 @@
   }
 }
 
-
+@include compact {
+  .disclaimer-bar {
+    flex: none;
+    background: rgba(18, 22, 33, .58);
+    border-color: rgba(255, 255, 255, .08);
+    &__track { display: block; animation: none; will-change: auto; white-space: normal; text-align: center; }
+    &__text { display: block; padding: 0 12px; text-wrap: balance; font-size: 12px; color: #d8dce5; }
+    &__text[aria-hidden] { display: none; }
+    @media (max-width: 460px) {
+      &__terms { display: block; }
+      &__terms::before { content: none; }
+    }
+  }
+}
 
 @keyframes disclaimerScroll {
   0% {

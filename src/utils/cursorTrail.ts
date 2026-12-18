@@ -20,7 +20,7 @@ interface Particle {
 }
 
 export function initCursorTrail() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce), (pointer: coarse)').matches) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce), (pointer: coarse), (max-width: 1023.98px)').matches) return
   const canvas = document.createElement('canvas')
   canvas.id = 'cursor-trail'
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:90;pointer-events:none;'

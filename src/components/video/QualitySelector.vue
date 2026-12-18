@@ -1,5 +1,10 @@
 <template>
-  <div class="quality-bar" :class="{ disabled: disabled }" ref="barRef">
+  <select v-if="compact" aria-label="画质" :value="modelValue" :disabled="disabled" @change="changeQuality">
+    <option v-for="opt in options" :key="opt.qn" :value="opt.qn">
+      {{ opt.label }}{{ opt.needVip ? ' · 大会员' : '' }}
+    </option>
+  </select>
+  <div v-else class="quality-bar" :class="{ disabled: disabled }" ref="barRef">
     <button
       v-for="opt in options"
       :key="opt.qn"
@@ -21,7 +26,7 @@
 import { QUALITY_OPTIONS } from '@/types/video'
 import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ modelValue: number; disabled?: boolean }>()
+const props = defineProps<{ modelValue: number; disabled?: boolean; compact?: boolean }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: number): void
   (e: 'vipRequired'): void
@@ -30,6 +35,14 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore()
 const options = QUALITY_OPTIONS
+
+function changeQuality(event: Event) {
+  const field = event.target as HTMLSelectElement
+  const option = options.find(opt => opt.qn === Number(field.value))
+  // 权限校验未通过时保留原画质，只有父级接受本次修改才更新控件。
+  field.value = String(props.modelValue)
+  if (option) select(option)
+}
 
 function select(opt: typeof QUALITY_OPTIONS[number]) {
   if (opt.needLogin && !authStore.isLoggedIn) { emit('loginRequired'); return }

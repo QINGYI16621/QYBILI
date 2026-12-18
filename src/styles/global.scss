@@ -54,6 +54,50 @@ textarea {
   }
 }
 
+// 触控布局下让整个页面滚动，保留顶部导航和屏幕安全区。
+@include compact {
+  :root {
+    --nav-height: calc(56px + env(safe-area-inset-top));
+    --edge-left: max(12px, env(safe-area-inset-left));
+    --edge-right: max(12px, env(safe-area-inset-right));
+  }
+
+  body { min-height: 100dvh; }
+
+  #app {
+    height: 100dvh;
+    overflow-y: auto;
+    scroll-padding-top: calc(var(--nav-height) + 12px);
+  }
+
+  .container {
+    flex: 1 0 auto;
+    overflow: visible;
+    padding: 0 var(--edge-right) 0 var(--edge-left);
+    max-width: 640px;
+  }
+
+  button, a, select { touch-action: manipulation; }
+
+  .modal-overlay, .ann-overlay {
+    padding: max(8px, env(safe-area-inset-top)) var(--edge-right) max(8px, env(safe-area-inset-bottom)) var(--edge-left);
+  }
+  .modal-overlay .modal-card, .modal-overlay .app-modal, .ann-overlay .ann-card {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    overflow-wrap: anywhere;
+  }
+  .modal-overlay .modal-close, .ann-overlay .ann-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .modal-overlay .modal-body, .modal-overlay .app-modal__body, .ann-overlay .ann-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 // ============================================================
 // 背景轮播系统 — 双层交替淡入淡出
 // z-index: bg(0) → overlay(1) → content(2)

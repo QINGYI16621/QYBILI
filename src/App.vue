@@ -25,7 +25,18 @@
   <div class="bg-carousel__overlay"></div>
 
   <!-- Header -->
-  <AppHeader @toast="showToast" />
+  <AppHeader @toast="showToast">
+    <template #shortcuts>
+      <button class="nav-shortcut" aria-label="通告" @click="showAnnouncement">
+        <i class="fas fa-bullhorn"></i>
+        <span v-if="hasNewAnnouncement" class="side-badge">!</span>
+      </button>
+      <button class="nav-shortcut" aria-label="下载管理" @click="downloadStore.togglePanel()">
+        <i class="fas fa-download"></i>
+        <span v-if="downloadStore.activeCount" class="side-badge">{{ downloadStore.activeCount }}</span>
+      </button>
+    </template>
+  </AppHeader>
 
   <!-- 免责声明 — 最高图层，任何情况下不被覆盖 -->
   <DisclaimerBanner />
@@ -195,6 +206,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
       const searchInput = document.querySelector('.hero-search__input') as HTMLTextAreaElement
       if (searchInput) {
         searchInput.focus()
+        if (!navigator.clipboard?.readText || searchInput.readOnly) return
         navigator.clipboard.readText().then(text => {
           if (text.trim()) {
             searchInput.value = text.trim()
@@ -225,6 +237,7 @@ onUnmounted(() => {
 
 <style lang="scss">
 @use '@/styles/global.scss';
+@use '@/styles/mixins' as *;
 
 // 右侧浮动按钮组 (原版 3 个)
 .side-buttons {
@@ -442,8 +455,20 @@ onUnmounted(() => {
   transition: opacity 0.3s ease;
 }
 
-// 移动端：通告弹窗适配 + Live2D 隐藏
-@media (max-width: 767px) {
+.nav-shortcut { display: none; }
+
+@include compact {
+  .side-buttons { display: none; }
+  .nav-shortcut {
+    @include btn-reset;
+    position: relative;
+    width: clamp(40px, 12vw, 44px);
+    height: 44px;
+    font-size: 16px;
+    color: #e3e8f1;
+    .side-badge { top: 0; right: 0; }
+    &:active { color: var(--color-primary); }
+  }
   .ann-card {
     width: 95%;
     border-radius: 12px;

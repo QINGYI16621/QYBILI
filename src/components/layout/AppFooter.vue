@@ -60,12 +60,12 @@
             </ol>
 
             <h4>本地下载</h4>
-            <p>网页优先从 B 站直接保存完整 MP4，最高 1080P。在浏览器下载记录（Ctrl + J）查看进度。请保持页面打开，兼容下载和本机合并在右侧显示进度。4K、仅音频和需要合并的片源请用 Windows 本机版。</p>
+            <p>网页优先从 B 站直接保存完整 MP4，最高 1080P。在浏览器的「下载」中查看进度。请保持页面打开，兼容下载和本机合并的进度可在「下载管理」中查看。4K、仅音频和需要合并的片源请用 Windows 本机版。</p>
 
             <h4>批量处理</h4>
             <ol>
-              <li>在搜索框输入多个链接（换行分隔）</li>
-              <li>系统自动识别并批量处理</li>
+              <li>每行输入一个链接，手机可连续点「粘贴」追加，电脑按 Shift + Enter 换行</li>
+              <li>点击「开始解析」，系统自动识别并批量处理</li>
               <li>每批最多解析 50 个链接。可以单独下载，也可以点击“下载本页”</li>
             </ol>
 
@@ -182,9 +182,12 @@ const showFeedback = ref(false)
     opacity: 0.6;
   }
 
-  // 移动端页脚与底部抽屉共用安全区边距
-  @media (max-width: 767px) {
-    padding-bottom: calc(4px + env(safe-area-inset-bottom));
+  @include compact {
+    padding: 0 0 calc(12px + env(safe-area-inset-bottom));
+    text-shadow: 0 1px 4px #090c16;
+    .footer__inner { gap: 0; }
+    .footer__links a { display: grid; align-items: center; min-height: 44px; color: white; padding: 0 5px; }
+    .footer__copy { color: #eee; opacity: .86; font-size: 11px; }
     .footer__divider { display: none; }
   }
 }

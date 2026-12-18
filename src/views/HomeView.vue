@@ -1,5 +1,5 @@
 <template>
-  <div class="home">
+  <div class="home" :class="{ 'home--empty': !hasContent }">
     <!-- ===== 底部抽屉 ===== -->
     <div
       class="drawer"
@@ -15,14 +15,14 @@
       </div>
 
       <!-- 结果区域（可滚动） -->
-      <div v-if="hasContent" class="drawer__results" ref="resultsRef">
+      <div v-if="hasContent" class="drawer__results" ref="resultsRef" aria-label="解析结果" role="region">
         <!-- Loading -->
-        <div v-if="videoStore.isLoading" class="drawer__status">
+        <div v-if="videoStore.isLoading" class="drawer__status" role="status">
           <LoadingSpinner size="sm" :text="videoStore.batchProgress ? '正在解析 ' + videoStore.batchProgress.done + ' / ' + videoStore.batchProgress.total : '正在解析视频信息'" />
         </div>
 
         <!-- Error -->
-        <div v-else-if="videoStore.error" class="drawer__status drawer__status--err">
+        <div v-else-if="videoStore.error" class="drawer__status drawer__status--err" role="alert">
           <i class="fas fa-exclamation-triangle"></i>
           <span>{{ videoStore.error }}</span>
           <button class="drawer__retry" @click="retry">
@@ -65,13 +65,13 @@
         </template>
       </div>
 
-      <!-- 搜索栏 — 始终在底部 -->
+      <!-- 桌面固定在底部，触控布局放到结果前面 -->
       <div class="drawer__search">
         <SearchBox @show-login="showLogin = true" @toast="handleToast" />
       </div>
     </div>
 
-    <!-- Footer 独立固定在最底部 -->
+    <!-- 页脚 -->
     <div class="page-footer">
       <AppFooter />
     </div>
@@ -81,8 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
-import { inject } from 'vue'
+import { ref, computed, watch, inject } from 'vue'
 import { useVideoStore } from '@/stores/video'
 import { useDownloadStore } from '@/stores/download'
 import { useAppStore } from '@/stores/app'
@@ -108,7 +107,21 @@ const BATCH_PAGE_SIZE = 20
 const batchPage = ref(1)
 const resultsRef = ref<HTMLElement>()
 watch(() => videoStore.isLoading, () => { batchPage.value = 1 })
-watch(batchPage, () => resultsRef.value?.scrollTo({ top: 0 }))
+function revealResults() {
+  const results = resultsRef.value
+  if (!results) return
+  if (window.matchMedia('(max-width: 1023.98px)').matches) {
+    // 只滚动需要的距离，短屏上也能直接看到首条结果和下载按钮。
+    const first = results.querySelector('.rr') ?? results.firstElementChild
+    first?.scrollIntoView({ block: 'nearest' })
+  } else {
+    results.scrollTo({ top: 0 })
+  }
+}
+watch(batchPage, revealResults, { flush: 'post' })
+watch(() => videoStore.isLoading, loading => {
+  if (!loading) revealResults()
+}, { flush: 'post' })
 const batchTotalPages = computed(() => Math.max(1, Math.ceil(videoStore.batchResults.length / BATCH_PAGE_SIZE)))
 const pagedBatchResults = computed(() => {
   const start = (batchPage.value - 1) * BATCH_PAGE_SIZE
@@ -398,15 +411,78 @@ function retry() { const u = videoStore.inputUrl.trim(); if (u) void videoStore.
 }
 
 // =================== 响应式 ===================
-@include mobile {
-  .drawer {
-    width: calc(100% - 16px);
-    bottom: calc(62px + env(safe-area-inset-bottom));
-    border-radius: 14px;
+@include compact {
+  .home {
+    flex: 1 0 auto;
+    gap: 14px;
+    padding-top: clamp(12px, 3dvh, 28px);
+    &--empty .drawer { margin-block: auto; }
+  }
 
-    &--single .drawer__results, &--batch .drawer__results {
-      max-height: min(45dvh, max(92px, 100dvh - 405px));
+  .drawer {
+    position: static;
+    transform: none;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    border: none;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition: none;
+
+    &__handle { display: none; }
+
+    &__search {
+      order: -1;
+      padding: 0;
+      :deep(.hero-search) { padding: 0; }
+      :deep(.hero-search__card),
+      :deep(.hero-search__card.focused),
+      :deep(.hero-search__card.hasValue) {
+        background: linear-gradient(125deg, rgba(32, 37, 53, .94), rgba(18, 20, 31, .94));
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border: 1px solid rgba(255, 255, 255, .15);
+        box-shadow: 0 14px 38px rgba(0, 0, 0, .24);
+      }
+    }
+
+    .drawer__results {
+      max-height: none;
+      overflow: visible;
+      transition: none;
+      padding: 0;
+      gap: 12px;
+    }
+
+    &__status, &__batch-head, &__pager, &__error-row {
+      padding: 8px 12px;
+      background: rgba(19, 22, 34, .95);
+      border-radius: 14px;
+      font-size: 14px;
+      color: #edf1fa;
+      gap: 8px;
+      overflow-wrap: anywhere;
+    }
+    &__batch-head { flex-wrap: wrap; }
+    &__status--err { color: #ff9dae; }
+    &__error-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+    &__error-url { max-width: 100%; }
+    &__error-msg { grid-column: 2; white-space: normal; }
+    &__error-retry { grid-area: 1 / 3 / 3 / 4; }
+    &__batch-dl, &__retry, &__error-retry, &__pager button {
+      flex-shrink: 0;
+      min-width: 44px;
+      min-height: 44px;
+      font-size: 14px;
+      border-radius: 10px;
     }
   }
+
+  .page-footer { position: static; margin-top: auto; padding: 0; }
+  .home--empty .page-footer { margin-top: 0; }
 }
 </style>

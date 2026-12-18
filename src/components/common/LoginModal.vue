@@ -5,7 +5,7 @@
         <div class="modal">
           <div class="modal__head">
             <h3>扫码登录</h3>
-            <button class="modal__x" @click="close">✕</button>
+            <button class="modal__x" aria-label="关闭登录" @click="close">✕</button>
           </div>
           <div class="modal__body">
             <div class="qr-box">
@@ -199,6 +199,34 @@ function close() { authStore.stopQRPolling(); emit('update:visible', false) }
   background: rgba(46, 213, 115, 0.9); color: white; font-size: var(--font-size-xs);
 }
 
+.modal-leave-active { pointer-events: none; }
 .modal-enter-active, .modal-leave-active { transition: opacity 0.25s; .modal { transition: transform 0.25s var(--ease-out); } }
 .modal-enter-from, .modal-leave-to { opacity: 0; .modal { transform: scale(0.95) translateY(8px); } }
+
+@include compact {
+  .modal-bg {
+    padding: max(8px, env(safe-area-inset-top)) var(--edge-right) max(8px, env(safe-area-inset-bottom)) var(--edge-left);
+  }
+  .modal {
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    &__head { padding: 4px 8px 4px 16px; }
+    &__x { width: 44px; height: 44px; }
+    &__body {
+      padding: 12px;
+      gap: 8px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    &__hint { font-size: 14px; }
+    &__sub { font-size: 12px; }
+  }
+  .qr-box { flex: none; }
+}
+
+@media (max-height: 370px) {
+  .modal__body { padding-block: 6px; gap: 4px; }
+  .modal__sub { display: none; }
+}
 </style>

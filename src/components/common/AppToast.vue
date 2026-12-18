@@ -30,7 +30,14 @@ defineExpose({ showToast })
 .toast-wrap {
   position: fixed; top: 72px; right: 16px; z-index: 10000;
   display: flex; flex-direction: column; gap: 6px;
-  @include mobile { left: var(--spacing-md); right: var(--spacing-md); }
+  pointer-events: none;
+  @include compact {
+    top: calc(var(--nav-height) + 10px);
+    right: var(--edge-right);
+    left: var(--edge-left);
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
 }
 
 .toast {

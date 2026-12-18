@@ -30,15 +30,27 @@
     <div class="rr__actions">
       <button class="rr__dl" @click="handleDownload" :title="appStore.formatLabel + '下载'">
         <i class="fas fa-download"></i>
+        <span>下载{{ appStore.format === 'cover' ? '封面' : appStore.format === 'audio' ? '音频' : '视频' }}</span>
       </button>
-      <button class="rr__btn" @click="copyDirectLink" title="复制直链">
-        <i class="fas fa-link"></i>
+      <button class="rr__btn rr__more" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+        更多 <i :class="moreOpen ? 'fas fa-chevron-up' : 'fas fa-chevron-down'"></i>
       </button>
-      <button v-if="coverSrc" class="rr__btn" @click="downloadCover" title="封面"><i class="fas fa-image"></i></button>
-      <button v-if="data.cid" class="rr__btn" @click="downloadDanmaku" title="弹幕"><i class="fas fa-bars-staggered"></i></button>
-      <button v-if="data.cid && data.bvid" class="rr__btn" :disabled="subtitleLoading" @click="downloadSubtitle" title="字幕"><i class="fas fa-closed-captioning"></i></button>
-      <button v-if="isMultiP" class="rr__btn" @click="pagesExpanded = !pagesExpanded" :title="pagesExpanded ? '收起分P' : '展开分P'">
-        <i :class="pagesExpanded ? 'fas fa-chevron-up' : 'fas fa-list-ol'"></i>
+      <div class="rr__extras" :class="{ 'rr__extras--open': moreOpen }">
+        <button class="rr__btn" @click="copyDirectLink" title="复制直链">
+          <i class="fas fa-link"></i><span>复制直链</span>
+        </button>
+        <button v-if="coverSrc" class="rr__btn" @click="downloadCover" title="封面">
+          <i class="fas fa-image"></i><span>下载封面</span>
+        </button>
+        <button v-if="data.cid" class="rr__btn" @click="downloadDanmaku" title="弹幕">
+          <i class="fas fa-bars-staggered"></i><span>下载弹幕</span>
+        </button>
+        <button v-if="data.cid && data.bvid" class="rr__btn" :disabled="subtitleLoading" @click="downloadSubtitle" title="字幕">
+          <i class="fas fa-closed-captioning"></i><span>下载字幕</span>
+        </button>
+      </div>
+      <button v-if="isMultiP" class="rr__btn rr__episodes" :aria-expanded="pagesExpanded" @click="pagesExpanded = !pagesExpanded" :title="pagesExpanded ? '收起分P' : '展开分P'">
+        <i :class="pagesExpanded ? 'fas fa-chevron-up' : 'fas fa-list-ol'"></i><span>分集</span>
       </button>
     </div>
 
@@ -74,6 +86,7 @@ import { getSubtitleFile } from '@/services/bilibili'
 const props = defineProps<{ data: VideoData }>()
 const emit = defineEmits<{ (e: 'toast', msg: string, type: string): void }>()
 const appStore = useAppStore()
+const moreOpen = ref(false)
 const downloadStore = useDownloadStore()
 const outputFormat = computed(() => appStore.format === 'audio' ? appStore.audioFormat : appStore.videoFormat)
 
@@ -474,11 +487,67 @@ function handleDownloadAllPages() {
   }
 }
 
-@include mobile {
-  .rr { gap: 9px; padding: 9px; }
-  .rr__stats span:nth-child(n+4) { display: none; }
-  .rr__meta span:last-child { display: none; }
-  .rr__actions { width: 100%; justify-content: space-between; }
-  .rr__cover { width: 82px; }
+.rr__extras { display: contents; }
+.rr__more, .rr__actions button span { display: none; }
+
+@include compact {
+  .rr {
+    gap: 12px;
+    padding: clamp(12px, 3.6vw, 16px);
+    border-radius: 18px;
+    background: rgba(22, 26, 39, .96);
+    border: 1px solid rgba(255, 255, 255, .14);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+    &:hover { background: rgba(22, 26, 39, .96); }
+
+    &__cover { width: clamp(90px, 29vw, 148px); border-radius: 10px; }
+    &__qbadge, &__dur { font-size: 10px; }
+    &__title {
+      font-size: 15px;
+      line-height: 1.45;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    &__meta { font-size: 12px; color: #bdc4d4; }
+    &__meta span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    &__meta span:nth-child(n+3), &__stats span:nth-child(n+4) { display: none; }
+    &__stats { font-size: 12px; color: #b4bbcd; }
+    &__meta i, &__stats i { font-size: 11px; }
+    &__actions {
+      width: 100%;
+      gap: 8px;
+      flex-wrap: wrap;
+      button span { display: inline; }
+    }
+    &__dl, &__btn {
+      width: auto;
+      min-height: 44px;
+      gap: 6px;
+      border-radius: 11px;
+      font-size: 14px;
+      color: #fafbff;
+      &:hover { transform: none; }
+    }
+    &__dl { flex: 1; font-weight: 600; background: linear-gradient(110deg, #009fd8, #0877ba); }
+    &__more, &__episodes { display: flex; padding: 0 clamp(10px, 3vw, 20px); }
+    &__more { order: 1; i { font-size: 11px; } }
+    &__extras {
+      display: none;
+      flex-basis: 100%;
+      order: 2;
+      gap: 8px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      &--open { display: grid; }
+    }
+    &__pages { min-width: 0; margin: 0; max-height: min(420px, 55dvh); }
+    &__pages-head { flex-wrap: wrap; }
+    &__pages-dlall, &__page-dl { min-height: 44px; min-width: 44px; font-size: 13px; }
+    &__page-title { min-width: 0; font-size: 13px; }
+    &__page-dur { color: #bcc4d6; }
+    &__page-item { padding: 2px 0; gap: 6px; }
+  }
 }
 </style>

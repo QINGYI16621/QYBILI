@@ -14,6 +14,7 @@
 
       <!-- Actions -->
       <div class="header__actions">
+        <slot name="shortcuts" />
 
         <!-- APP 下载按钮 -->
         <button class="app-download-btn" @click="showAppModal = true" title="下载 APP">
@@ -22,13 +23,14 @@
         </button>
 
         <template v-if="authStore.isLoggedIn">
-          <div class="user-pill">
+          <button class="user-pill" aria-label="我的" @click="authStore.toggleProfile">
             <img v-if="authStore.userInfo?.avatar" :src="authStore.userInfo.avatar" class="user-avatar" referrerpolicy="no-referrer" />
+            <i v-else class="fas fa-user"></i>
             <span class="user-name">{{ authStore.userInfo?.name }}</span>
             <span :class="['vip-tag', { active: authStore.isVip }]">
               {{ authStore.isVip ? (authStore.vipLabel || '大会员') : '普通用户' }}
             </span>
-          </div>
+          </button>
           <button class="text-btn text-btn--muted" @click="handleLogout">退出</button>
         </template>
 
@@ -378,6 +380,35 @@ watch(showAppModal, async (val) => {
     font-weight: var(--font-weight-medium);
     @include mobile { display: none; }
   }
+}
+
+@include compact {
+  .header { flex: none; padding-top: env(safe-area-inset-top); z-index: 1000; }
+  .header__inner { padding: 0 var(--edge-right) 0 var(--edge-left); gap: 4px; }
+  .header__logo { height: 44px; gap: 5px; }
+  .header__logo .logo-text { font-size: 16px; letter-spacing: .01em; }
+  .header__actions { gap: 2px; }
+  .login-btn { min-height: 40px; font-size: 14px; padding: 0 14px; margin-left: 4px; }
+  .app-download-btn, .user-pill, .text-btn {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+    color: #e3e8f1;
+    background: transparent;
+    border: none;
+    font-size: 16px;
+  }
+  .app-download-btn__text, .user-name, .vip-tag { display: none; }
+  .user-avatar { width: 32px; height: 32px; }
+  .text-btn { font-size: 13px; color: #c2c6cf; }
+}
+
+@media (max-width: 359px) {
+  .header__logo .logo-text { font-size: 14px; }
+  .header__actions { gap: 0; }
+  .app-download-btn, .user-pill, .text-btn { width: 40px; }
+  .login-btn { padding: 0 10px; }
 }
 </style>
 

@@ -6,7 +6,7 @@
           <!-- 头部 -->
           <div class="up-head">
             <h3><i class="fas fa-user-circle"></i> 我的</h3>
-            <button class="up-close" @click="authStore.toggleProfile">✕</button>
+            <button class="up-close" aria-label="关闭个人中心" @click="authStore.toggleProfile">✕</button>
           </div>
 
           <div class="up-body">
@@ -465,18 +465,22 @@ watch(() => authStore.profilePanelOpen, (open) => {
 }
 
 // ---- 移动端适配 ----
-@include mobile {
+@include compact {
   .up-panel {
-    width: 100vw;
-    max-width: 100vw;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
   }
-  .up-head {
-    padding: var(--spacing-sm) var(--spacing-md);
-  }
-  .up-body {
-    padding: var(--spacing-xs) var(--spacing-sm);
-    padding-bottom: 72px;
-  }
+  .up-head { padding: 6px 8px 6px 16px; }
+  .up-close { width: 44px; height: 44px; }
+  .up-tab, .up-login-btn { min-height: 44px; }
+  .up-body { overscroll-behavior: contain; padding: 8px 12px 24px; }
+  .up-body > * { flex-shrink: 0; }
+  .up-card__name { overflow-wrap: anywhere; }
+}
+@include mobile {
+  .up-panel { width: 100%; max-width: 100%; padding-left: env(safe-area-inset-left); }
 }
 
 // ---- Panel Transition ----
