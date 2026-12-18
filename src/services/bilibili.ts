@@ -22,6 +22,18 @@ export async function parseBatch(urls: string[]): Promise<BatchResult> {
   return data
 }
 
+/** 确认收到可用 SRT 后再交给浏览器，避免把错误响应保存为字幕。 */
+export async function getSubtitleFile(bvid: string, cid: number) {
+  const { data } = await api.get('/api/video/subtitle/download', {
+    params: { bvid, cid }, responseType: 'text',
+    validateStatus: code => code === 200 || code === 404,
+  })
+  if (typeof data !== 'string' || !/^1\r?\n\d{2,}:\d{2}:\d{2},\d{3} --> /.test(data)) {
+    throw new Error('当前视频没有可下载的字幕')
+  }
+  return new Blob([data], { type: 'application/x-subrip;charset=utf-8' })
+}
+
 /**
  * 获取收藏夹视频列表
  */

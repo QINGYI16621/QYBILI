@@ -160,6 +160,7 @@ export const useDownloadStore = defineStore('download', {
             task.stage = '已完成'
             task.downloadUrl = progress.downloadUrl
             task.filename = progress.fileName || task.filename
+            if (progress.qn !== undefined) task.qn = progress.qn ?? 0
             this.recordDownloadComplete(Math.round((Number(progress.totalMB) || 0) * 1048576))
             if (progress.downloadUrl) this.triggerBrowserDownload(progress.downloadUrl, task.filename)
           } else if (Date.now() - startedAt > 60 * 60 * 1000) {
@@ -195,7 +196,7 @@ export const useDownloadStore = defineStore('download', {
     },
 
     triggerBrowserDownload(url: string, filename: string) {
-      const fullUrl = url.startsWith('http') ? url : `${window.location.origin}${url}`
+      const fullUrl = url.startsWith('http') || url.startsWith('blob:') ? url : `${window.location.origin}${url}`
       const link = document.createElement('a')
       link.href = fullUrl
       link.download = filename

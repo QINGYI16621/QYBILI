@@ -30,7 +30,7 @@ test('第四个任务会在首个任务结束后被调度，重复轮询不会�
   t.mock.method(global, 'clearInterval', () => {})
   t.mock.method(api, 'post', async () => ({ data: { taskId: String(++count), success: true } }))
   t.mock.method(api, 'get', async () => ({ data: { data: {
-    status: 'completed', downloadUrl: '/api/download-file/abc', totalMB: '2.50', fileName: '真实文件名.mp3'
+    status: 'completed', qn: null, downloadUrl: '/api/download-file/abc', totalMB: '2.50', fileName: '真实文件名.mp3'
   } } }))
   const save = t.mock.method(store, 'triggerBrowserDownload', () => {})
   const ids = await Promise.all([1, 2, 3, 4].map(i => store.createTask('av' + i, '样本.mp3', 32, 'mp3')))
@@ -42,6 +42,7 @@ test('第四个任务会在首个任务结束后被调度，重复轮询不会�
   assert.equal(store.pendingCount, 0)
   assert.equal(store.activeCount, 3)
   assert.equal(store.tasks[ids[0]].filename, '真实文件名.mp3')
+  assert.equal(store.tasks[ids[0]].qn, 0)
   assert.equal(store.downloadStats.totalSize, 2621440)
   assert.equal(save.mock.callCount(), 1)
 })
@@ -92,6 +93,16 @@ test('收藏夹读取内容并清除上一次结果，UP 主列表取 videos 字
   assert.equal(store.batchResults[0].author, 'UP主')
   await store.smartParse('UID:12345')
   assert.equal(store.batchResults[0].title, '投稿')
+})
+
+test('字幕下载只接受有效 SRT，不能把 404 消息另存为字幕', async t => {
+  const { getSubtitleFile } = await vite.ssrLoadModule('/src/services/bilibili.ts')
+  let data = '{"success":false,"error":"该视频没有字幕"}'
+  t.mock.method(api, 'get', async () => ({ data }))
+  await assert.rejects(getSubtitleFile('BV17x411w7KC', 1), /没有可下载的字幕/)
+  data = '1\n00:00:00,125 --> 00:00:01,345\n测试字幕\n'
+  const blob = await getSubtitleFile('BV17x411w7KC', 1)
+  assert.equal(await blob.text(), data)
 })
 
 function loginFlow(t, get) {

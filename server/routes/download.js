@@ -84,7 +84,7 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
           }, 30 * 60 * 1000).unref()
           downloadProgress.set(taskId, {
             status: 'completed', percent: 100, stage: '下载完成',
-            fileName: result.fileName,
+            fileName: result.fileName, qn: result.qn,
             totalMB: (result.size / 1048576).toFixed(4),
             downloadUrl: '/api/download-file/' + fileId,
           })

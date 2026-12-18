@@ -15,8 +15,9 @@ async function getSubtitleList(bvid, cid, cookies) {
     headers, timeout: 10000,
   })
 
+  if (res.data?.code !== 0) throw new Error('B 站暂时无法提供字幕列表')
   const subtitles = res.data?.data?.subtitle?.subtitles || []
-  return subtitles.map(s => ({
+  return subtitles.filter(s => s.subtitle_url && s.lan).map(s => ({
     lan: s.lan,
     lanDoc: s.lan_doc,
     url: s.subtitle_url?.startsWith('//') ? `https:${s.subtitle_url}` : s.subtitle_url,
@@ -33,7 +34,7 @@ async function downloadAsSrt(subtitleUrl) {
   })
 
   const body = res.data?.body || res.data
-  if (!Array.isArray(body)) throw new Error('字幕数据格式异常')
+  if (!Array.isArray(body) || !body.length) throw new Error('字幕内容为空或格式异常')
 
   return jsonToSrt(body)
 }
@@ -53,10 +54,11 @@ function jsonToSrt(items) {
  * 秒 → SRT 时间格式 (HH:MM:SS,mmm)
  */
 function formatSrtTime(seconds) {
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  const ms = Math.round((seconds % 1) * 1000)
+  const millis = Math.round(seconds * 1000)
+  const h = Math.floor(millis / 3600000)
+  const m = Math.floor(millis / 60000) % 60
+  const s = Math.floor(millis / 1000) % 60
+  const ms = millis % 1000
   return `${pad(h)}:${pad(m)}:${pad(s)},${pad3(ms)}`
 }
 

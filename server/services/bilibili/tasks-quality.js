@@ -100,7 +100,7 @@ module.exports = {
       if (!size) throw new Error('输出文件为空')
       const fileName = displayName(links, format, nameFormat)
       complete = true
-      return { filePath: output, fileName, size, dispose }
+      return { filePath: output, fileName, size, dispose, qn: audioOnly ? null : links.qn }
     } finally {
       this.activeDownloads.delete(taskId)
       if (complete) {

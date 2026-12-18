@@ -106,6 +106,81 @@ test('非法链接、无此分集与超时均有清晰的 HTTP 状态', async ()
   axios.get = async () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) }
   assert.equal((await post('/api/parse', { url })).status, 504)
 })
+function seasonFixture({ video = [{ id: 32, baseUrl: 'https://example.test/track' }] } = {}) {
+  const calls = []
+  axios.get = async (url, config) => {
+    calls.push({ url, params: config.params })
+    let result
+    if (url.endsWith('/review/user')) result = { media: { season_id: 42 } }
+    else if (url.endsWith('/season')) result = {
+      title: '测试季', media_id: 13, season_id: 42,
+      episodes: [{ id: 600, cid: 100, title: '正片' }],
+      section: [{ title: '花絮', episodes: [{ id: 700, cid: 200, title: '花絮', duration: 9500 }] }],
+    }
+    else if (url.endsWith('/playurl')) result = { accept_quality: [120, 80, 32], dash: { video } }
+    else throw new Error('unexpected endpoint')
+    return { data: { code: 0, result } }
+  }
+  return calls
+}
+
+test('番剧附加区按 EP 精确定位，两个解析接口与下载使用相同 CID', async () => {
+  const calls = seasonFixture()
+  const link = 'https://www.bilibili.com/bangumi/play/ep700'
+  for (const route of ['/api/parse', '/api/parse/bangumi']) {
+    const response = await post(route, { url: link })
+    assert.equal(response.status, 200)
+    const { data } = await response.json()
+    assert.equal(data.currentEp.epId, 700)
+    assert.equal(data.title, '花絮')
+    assert.equal(data.seasonTitle, '测试季')
+    assert.equal(data.duration, 9)
+    assert.equal(data.url, link)
+    assert.equal(data.maxQuality, 32)
+  }
+  const links = await service.getDirectLinks(link, 120)
+  assert.equal(links.title, '花絮')
+  assert.equal(links.qn, 32)
+  const streams = calls.filter(c => c.url.endsWith('/playurl'))
+  assert.equal(streams.length, 3)
+  assert.ok(streams.every(c => c.params.ep_id === 700 && c.params.cid === 200))
+})
+
+test('未找到 EP 时不能误选正片第一集', async () => {
+  const calls = seasonFixture()
+  for (const route of ['/api/parse', '/api/parse/bangumi']) {
+    assert.equal((await post(route, { url: 'ep701' })).status, 400)
+  }
+  await assert.rejects(service.getDirectLinks('ep701'), /没有找到指定剧集/)
+  assert.equal(calls.some(c => c.url.endsWith('/playurl')), false)
+})
+
+test('MD 先转换成季编号，SS 可直接取得同一剧集，空流不虚报画质', async () => {
+  const calls = seasonFixture({ video: [] })
+  for (const url of ['https://www.bilibili.com/bangumi/media/md13', 'ss42']) {
+    const { data } = await (await post('/api/parse', { url })).json()
+    assert.equal(data.currentEp.epId, 600)
+    assert.equal(data.maxQuality, 0)
+    assert.deepEqual(data.qualities, [])
+  }
+  assert.deepEqual(calls[0].params, { media_id: 13 })
+  assert.deepEqual(calls.filter(c => c.url.endsWith('/season')).map(c => c.params), [{ season_id: 42 }, { season_id: 42 }])
+})
+
+test('无字幕时返回 404，有字幕时生成正确跨分钟的 SRT 时间码', async () => {
+  const tracks = []
+  axios.get = async path => path.includes('/x/player/v2') ?
+    { data: { code: 0, data: { subtitle: { subtitles: tracks } } } } :
+    { data: { body: [{ from: 59.9999, to: 61.125, content: '测试字幕' }] } }
+  const url = base + '/api/video/subtitle/download?bvid=BV17x411w7KC&cid=1'
+  assert.equal((await fetch(url)).status, 404)
+  tracks.push({ lan: 'zh-CN', subtitle_url: '//example.test/subtitle' })
+  const res = await fetch(url)
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-disposition'), /\.srt/)
+  assert.equal(await res.text(), '1\n00:01:00,000 --> 00:01:01,125\n测试字幕\n')
+})
+
 test('二维码在本机渲染，等待扫码和过期状态可识别', async () => {
   let status = 86101
   axios.get = async path => ({ data: { code: 0, data: path.endsWith('generate') ?

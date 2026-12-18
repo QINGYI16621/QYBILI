@@ -17,22 +17,7 @@ module.exports = function createParseRoutes({ loginSessions, logDownload }) {
 
   async function parseBilibiliVideo(url, cookies) {
     const link = await resolveInput(url)
-    if (!link.startsWith('https://')) {
-      const id = bangumiService.extractBangumiId(link)
-      if (!id) throw invalid('无法识别此番剧链接')
-      const season = await bangumiService.getSeasonInfo(id, cookies)
-      const ep = id.type === 'ep' ? season.episodes.find(e => e.epId === id.id) : season.episodes[0]
-      if (!ep) throw invalid('没有找到指定剧集')
-      let play
-      try {
-        play = await bangumiService.getPlayUrl(ep.epId, ep.cid, 120, cookies)
-      } catch { /* 部分番剧只提供公开元数据 */ }
-      return {
-        platform: '哔哩哔哩', isBangumi: true, ...season, currentEp: ep,
-        maxQuality: play?.maxQuality || 0, qualities: play?.qualities || [],
-        duration: ep.duration, thumbnail: ep.cover || season.cover, bvid: ep.bvid, cid: ep.cid, url: 'https://www.bilibili.com/bangumi/play/ep' + ep.epId,
-      }
-    }
+    if (!link.startsWith('https://')) return bangumiService.parseBangumi(link, cookies)
     const info = await loadInfo(link, cookies)
     const headers = cookies ? getAuthHeaders(cookies) : BILIBILI_HEADERS
     const { bvid, cid } = info

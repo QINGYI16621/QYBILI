@@ -49,6 +49,10 @@ export interface HistoryItem {
 
 // 画质映射
 export const QUALITY_MAP: Record<number, string> = {
+  127: '8K',
+  126: '杜比视界',
+  125: 'HDR',
+  74: '720P60',
   120: '4K',
   116: '1080P高帧率',
   112: '1080P+',

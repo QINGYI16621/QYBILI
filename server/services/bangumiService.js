@@ -3,6 +3,7 @@
  * 支持 ep/ss 链接 → 获取季信息 + 剧集列表 + 播放流
  */
 const axios = require('axios')
+const { invalid } = require('../helpers/videoInput')
 const { BILIBILI_HEADERS, getAuthHeaders } = require('../helpers/bilibili')
 
 // 画质映射
@@ -44,10 +45,20 @@ async function getSeasonInfo(bangumiId, cookies) {
   let params = {}
   if (bangumiId.type === 'ep') params.ep_id = bangumiId.id
   else if (bangumiId.type === 'ss') params.season_id = bangumiId.id
-  else if (bangumiId.type === 'md') params.media_id = bangumiId.id
+  else if (bangumiId.type === 'md') {
+    // media_id 与 season_id 是不同编号，先用公开的媒体信息定位季。
+    const { data } = await axios.get('https://api.bilibili.com/pgc/review/user', {
+      params: { media_id: bangumiId.id }, headers: BILIBILI_HEADERS, timeout: 8000, maxRedirects: 0,
+    })
+    const seasonId = Number(data?.result?.media?.season_id)
+    if (data?.code !== 0 || !Number.isSafeInteger(seasonId) || seasonId <= 0) {
+      throw invalid('没有找到该媒体编号对应的番剧')
+    }
+    params.season_id = seasonId
+  } else throw invalid('无法识别番剧编号')
 
   const res = await axios.get('https://api.bilibili.com/pgc/view/web/season', {
-    params, headers, timeout: 10000,
+    params, headers, timeout: 10000, maxRedirects: 0,
   })
 
   if (res.data?.code !== 0) {
@@ -97,6 +108,32 @@ async function getSeasonInfo(bangumiId, cookies) {
   }
 }
 
+// 解析与下载共享同一选集规则。EP 也可能位于预告、花絮或其他附加区。
+async function resolveEpisode(link, cookies) {
+  const id = extractBangumiId(link)
+  if (!id || !Number.isSafeInteger(id.id) || id.id <= 0) throw invalid('无法识别番剧编号')
+  const season = await getSeasonInfo(id, cookies)
+  const all = [...season.episodes, ...season.sections.flatMap(section => section.episodes)]
+  const ep = id.type === 'ep' ? all.find(item => Number(item.epId) === id.id) : all[0]
+  if (!ep) throw invalid('没有找到指定剧集')
+  return { season, ep }
+}
+
+async function parseBangumi(link, cookies) {
+  const { season, ep } = await resolveEpisode(link, cookies)
+  let play
+  try {
+    play = await getPlayUrl(ep.epId, ep.cid, 120, cookies)
+  } catch { /* 未获取播放流时仍提供剧集信息，不猜测画质。 */ }
+  return {
+    platform: '哔哩哔哩', isBangumi: true, ...season, currentEp: ep,
+    seasonTitle: season.title, title: ep.title || season.title, cover: ep.cover || season.cover,
+    maxQuality: play?.maxQuality || 0, qualities: play?.qualities || [],
+    duration: ep.duration, thumbnail: ep.cover || season.cover, bvid: ep.bvid, cid: ep.cid,
+    url: 'https://www.bilibili.com/bangumi/play/ep' + ep.epId,
+  }
+}
+
 /**
  * 获取番剧播放流（画质列表 + 下载 URL）
  */
@@ -105,7 +142,7 @@ async function getPlayUrl(epId, cid, qn, cookies) {
 
   const res = await axios.get('https://api.bilibili.com/pgc/player/web/playurl', {
     params: { ep_id: epId, cid, qn: qn || 120, fnval: 4048, fourk: 1 },
-    headers, timeout: 10000,
+    headers, timeout: 10000, maxRedirects: 0,
   })
 
   if (res.data?.code !== 0) {
@@ -113,16 +150,17 @@ async function getPlayUrl(epId, cid, qn, cookies) {
   }
 
   const data = res.data.result
-  const qualities = (data.accept_quality || []).map((qn, i) => ({
-    qn,
-    label: QN_MAP[qn] || data.accept_description?.[i] || `${qn}`,
-    needVip: qn > 80,
+  // accept_quality 可能包含当前账号没有权限使用的档位。仅列出实际返回的视频轨。
+  const ids = (data.dash?.video || []).filter(v => v.baseUrl || v.base_url)
+    .map(v => v.id).filter(Number.isFinite)
+  const qualities = [...new Set(ids)].sort((a, b) => b - a).map(qn => ({
+    qn, label: QN_MAP[qn] || String(qn), needVip: qn > 80, needLogin: qn >= 64,
   }))
 
   return {
     qualities,
     dash: data.dash || null,
-    maxQuality: Math.max(...(data.accept_quality || [80])),
+    maxQuality: qualities[0]?.qn || 0,
   }
 }
 
@@ -130,6 +168,8 @@ module.exports = {
   extractBangumiId,
   isBangumiUrl,
   getSeasonInfo,
+  resolveEpisode,
+  parseBangumi,
   getPlayUrl,
   QN_MAP,
 }

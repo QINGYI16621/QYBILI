@@ -54,6 +54,7 @@ export interface DownloadProgress {
   totalMB?: string
   downloadUrl?: string
   fileName?: string
+  qn?: number | null
   error?: string
   message?: string
 }

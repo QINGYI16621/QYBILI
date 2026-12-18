@@ -138,10 +138,7 @@ module.exports = {
               playData = await this.getPlayUrl(videoInfo.bvid, videoInfo.cid, qn, cookies);
           } else {
               const bangumi = require('../bangumiService');
-              const id = bangumi.extractBangumiId(link);
-              const season = await bangumi.getSeasonInfo(id, cookies);
-              const ep = id.type === 'ep' ? season.episodes.find(e => e.epId === id.id) : season.episodes[0];
-              if (!ep) throw new Error('没有找到指定剧集');
+              const { season, ep } = await bangumi.resolveEpisode(link, cookies);
               videoInfo = { title: ep.title || season.title, pic: ep.cover || season.cover };
               playData = await bangumi.getPlayUrl(ep.epId, ep.cid, qn, cookies);
           }

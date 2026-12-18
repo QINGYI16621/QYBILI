@@ -43,7 +43,7 @@ test('同名任务并发、MP4 双轨、MP3 音轨、重下和临时文件回收
   const upstream = 'http://127.0.0.1:' + source.address().port
   ffmpeg('-f', 'lavfi', '-i', 'color=c=blue:s=160x90:d=0.6', '-c:v', 'mpeg4', path.join(folder, 'v.mp4'))
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.6', '-c:a', 'aac', path.join(folder, 'a.m4a'))
-  const links = { videoUrl: upstream + '/video', audioUrl: upstream + '/audio', title: '测试 100%', quality: '360P' }
+  const links = { videoUrl: upstream + '/video', audioUrl: upstream + '/audio', title: '测试 100%', quality: '360P', qn: 16 }
   t.mock.method(service, 'getDirectLinks', async () => links)
   const submit = async format => {
     const response = await fetch(base + '/api/bilibili/download-task', {
@@ -57,6 +57,7 @@ test('同名任务并发、MP4 双轨、MP3 音轨、重下和临时文件回收
       if (data.status === 'error') assert.fail(data.error)
       if (data.status === 'completed') {
         assert.ok(!data.filePath)
+        assert.equal(data.qn, format === 'mp3' ? null : 16)
         assert.ok(data.fileName.endsWith('.' + format))
         assert.ok(Number(data.totalMB) > 0)
         return data.downloadUrl

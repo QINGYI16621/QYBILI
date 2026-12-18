@@ -36,7 +36,7 @@
       </button>
       <button v-if="coverSrc" class="rr__btn" @click="downloadCover" title="封面"><i class="fas fa-image"></i></button>
       <button v-if="data.cid" class="rr__btn" @click="downloadDanmaku" title="弹幕"><i class="fas fa-bars-staggered"></i></button>
-      <button v-if="data.cid" class="rr__btn" @click="downloadSubtitle" title="字幕"><i class="fas fa-closed-captioning"></i></button>
+      <button v-if="data.cid && data.bvid" class="rr__btn" :disabled="subtitleLoading" @click="downloadSubtitle" title="字幕"><i class="fas fa-closed-captioning"></i></button>
       <button v-if="isMultiP" class="rr__btn" @click="pagesExpanded = !pagesExpanded" :title="pagesExpanded ? '收起分P' : '展开分P'">
         <i :class="pagesExpanded ? 'fas fa-chevron-up' : 'fas fa-list-ol'"></i>
       </button>
@@ -68,7 +68,7 @@ import type { VideoData } from '@/types/video'
 import { QUALITY_MAP } from '@/types/video'
 import { useAppStore } from '@/stores/app'
 import { useDownloadStore } from '@/stores/download'
-import { buildDownloadUrl } from '@/services/bilibili'
+import { buildDownloadUrl, getSubtitleFile } from '@/services/bilibili'
 
 const props = defineProps<{ data: VideoData }>()
 const emit = defineEmits<{ (e: 'toast', msg: string, type: string): void }>()
@@ -171,15 +171,25 @@ function downloadDanmaku() {
   emit('toast', '弹幕下载已开始', 'success')
 }
 
-function downloadSubtitle() {
-  const bvid = props.data.bvid
-  const cid = props.data.cid
-  if (!bvid || !cid) return
-  downloadStore.directDownload(
-    `/api/video/subtitle/download?bvid=${bvid}&cid=${cid}`,
-    `${sanitize(props.data.title || 'subtitle')}_字幕.srt`
-  )
-  emit('toast', '字幕下载已开始', 'success')
+const subtitleLoading = ref(false)
+async function downloadSubtitle() {
+  const { bvid, cid, title } = props.data
+  if (!bvid || !cid || subtitleLoading.value) return
+  subtitleLoading.value = true
+  try {
+    const blob = await getSubtitleFile(bvid, cid)
+    const url = URL.createObjectURL(blob)
+    try {
+      downloadStore.directDownload(url, `${sanitize(title || 'subtitle')}_字幕.srt`)
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 30000)
+    }
+    emit('toast', '字幕已生成，已交给浏览器下载', 'success')
+  } catch (error) {
+    emit('toast', error instanceof Error ? error.message : '获取字幕失败，请稍后重试', 'error')
+  } finally {
+    subtitleLoading.value = false
+  }
 }
 
 // 多 P 支持
