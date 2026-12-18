@@ -194,6 +194,42 @@ test('缺少目标画质先展示可选档位，不主动降级下载', async t 
   assert.equal(save.mock.callCount(), 0)
 })
 
+test('MP4 先试直连主备，明确 403 后才携带短期凭证中转，超时和其他状态不触发', async t => {
+  const { openMp4 } = await vite.ssrLoadModule('/src/services/mp4Stream.ts')
+  const bytes = sampleMovie()
+  const plan = { mode: 'direct', urls: ['https://example.bilivideo.com/1','https://example.bilivideo.com/2'],
+    relayToken: 'temporary', size: bytes.length, fileName: 'test.mp4' }
+  let status = [403, 200]
+  const calls = []
+  t.mock.method(global, 'fetch', async (url, init) => {
+    calls.push(url)
+    if (url.startsWith('https:')) {
+      assert.equal(new Headers(init.headers).has('X-QY-Relay'), false)
+      if (!status[0]) throw new TypeError('blocked')
+      return new Response(bytes, { status: status.shift() })
+    }
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers['X-QY-Relay'], 'temporary')
+    assert.equal(init.headers['X-QY-Track'], 'file')
+    assert.equal(init.headers['X-QY-Status'], '403')
+    return new Response(bytes)
+  })
+  const run = async () => {
+    const stream = await openMp4(plan, new AbortController().signal, () => {}, () => {})
+    assert.equal((await new Response(stream).arrayBuffer()).byteLength, bytes.length)
+  }
+  await run()
+  assert.deepEqual(calls, plan.urls)
+  calls.length = 0
+  status = [403, 403]
+  await run()
+  assert.deepEqual(calls, [...plan.urls, '/api/media-relay'])
+  calls.length = 0
+  status = [500, 0]
+  await assert.rejects(run())
+  assert.deepEqual(calls, plan.urls)
+})
+
 test('分轨跨域失败保留手选直连档位，不降级、不提交后台任务', async t => {
   const store = useDownloadStore()
   const paths = []

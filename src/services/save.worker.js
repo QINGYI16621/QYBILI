@@ -54,7 +54,10 @@ self.addEventListener('fetch', event => {
   }
   event.respondWith((async () => {
     try {
-      const stream = await (plan.mode === 'direct' ? openMp4 : openMux)(plan, controller.signal, () => {}, finish)
+      const notify = () => port.postMessage({ state: 'relay' })
+      const stream = plan.mode === 'direct'
+        ? await openMp4(plan, controller.signal, () => {}, finish, notify)
+        : await openMux(plan, controller.signal, () => {}, finish, Infinity, notify)
       port.postMessage({ state: 'streaming' })
       return new Response(stream, { headers: attachmentHeaders(plan) })
     } catch (err) {

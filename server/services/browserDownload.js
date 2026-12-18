@@ -70,7 +70,7 @@ function muxPlan(data, info, qn, nameFormat, fallback) {
 }
 
 // 只访问视频元数据和播放器 JSON。媒体 URL 直接交给浏览器，不在这里探测或下载。
-async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'title', browserMux = false }, cookies, desktop) {
+async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'title', browserMux = false }, cookies, desktop, issue) {
   if (!Number.isInteger(qn) || qn < 1 || qn > 127) throw invalid('画质参数有误')
   bilibili.checkFormat(format)
   const link = await resolveInput(url)
@@ -86,6 +86,8 @@ async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'tit
     info = ep
     params = { ep_id: ep.epId, cid: ep.cid }
   }
+  const page = isVideo ? 'https://www.bilibili.com/video/' + info.bvid : 'https://www.bilibili.com/bangumi/play/ep' + info.epId
+  const deliver = plan => issue && !desktop ? issue(plan, page) : plan
   const path = isVideo ? '/x/player/playurl' : '/pgc/player/web/playurl'
   let plan
   try {
@@ -98,7 +100,7 @@ async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'tit
   } catch (error) {
     if (!browserMux || desktop || error.response) throw error
   }
-  if (plan && plan.qn === qn && browserMux !== 'only') return { ...plan, desktop }
+  if (plan && plan.qn === qn && browserMux !== 'only') return deliver({ ...plan, desktop })
   if (desktop) return { mode: 'native' }
   if (browserMux === true || browserMux === 'only') {
     try {
@@ -106,11 +108,11 @@ async function browserDownload({ url, qn = 80, format = 'mp4', nameFormat = 'tit
         ? await bilibili.getPlayUrl(info.bvid, info.cid, qn, cookies, info.duration)
         : await bangumi.getPlayUrl(info.epId, info.cid, qn, cookies)
       const mux = muxPlan(tracks, info, qn, nameFormat, plan)
-      if (mux) return mux
+      if (mux) return deliver(mux)
     } catch (error) {
       if (!plan) throw error
     }
-    if (plan?.qn === qn) return { ...plan, desktop }
+    if (plan?.qn === qn) return deliver({ ...plan, desktop })
   }
   if (plan && [16, 32, 64, 80].includes(plan.qn) && plan.qn < qn) {
     return { mode: 'alternative', qn: plan.qn }

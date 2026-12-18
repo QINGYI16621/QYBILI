@@ -1,4 +1,7 @@
+import { mediaAttempts, RelayError } from './mediaSource'
+
 export interface Direct {
+  relayToken?: string
   mode: 'direct'
   urls: string[]
   fileName: string
@@ -36,14 +39,6 @@ async function verifyTracks(size: number, read: ReadHeader) {
   if (!tracks.has('vide') || !tracks.has('soun')) throw new Error('未检测到完整的音视频双轨')
 }
 
-export function isMediaUrl(value: string) {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
-      /(^|\.)(bilivideo\.com|bilivideo\.cn|akamaized\.net)$/.test(url.hostname)
-  } catch { return false }
-}
-
 export function attachmentHeaders(plan: { fileName: string; size?: number }) {
   const clean = plan.fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.mp4$/i, '')
   const encoded = encodeURIComponent(clean).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))
@@ -59,17 +54,17 @@ export function attachmentHeaders(plan: { fileName: string; size?: number }) {
 
 // 浏览器按需拉取下一块。只预读 MP4 头；元数据在文件尾部时单独读取小范围。
 export async function openMp4(plan: Direct, signal: AbortSignal, report: (bytes: number) => void,
-  end: (state: 'done' | 'error' | 'cancelled') => void) {
+  end: (state: 'done' | 'error' | 'cancelled') => void, notifyRelay?: () => void) {
   let error = '当前网络无法直连视频源'
-  for (const url of plan.urls) {
+  let relayError: RelayError | undefined
+  for (const { url, fetchFn } of mediaAttempts(plan.urls, 'file', plan.relayToken, notifyRelay)) {
     signal.throwIfAborted()
-    if (!isMediaUrl(url)) continue
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal.addEventListener('abort', abort, { once: true })
     const options: RequestInit = {
       signal: controller.signal, mode: 'cors', credentials: 'omit',
-      referrerPolicy: 'no-referrer', cache: 'no-store'
+      referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error'
     }
     let timer = setTimeout(abort, 20000)
     const release = () => {
@@ -78,8 +73,11 @@ export async function openMp4(plan: Direct, signal: AbortSignal, report: (bytes:
       abort()
     }
     try {
-      const response = await fetch(url, options)
-      if (response.status !== 200 || !response.body) throw new Error('视频源暂不可用')
+      const response = await fetchFn(url, options)
+      if (response.status !== 200 || !response.body) {
+        await response.body?.cancel()
+        throw new Error('视频源暂不可用')
+      }
       const length = Number(response.headers.get('content-length'))
       if (length && length !== plan.size) throw new Error('视频源长度不匹配')
       const reader = response.body.getReader()
@@ -93,7 +91,7 @@ export async function openMp4(plan: Direct, signal: AbortSignal, report: (bytes:
           if (pos < rangeStart || pos + count > rangeStart + extra.length) {
             if (++ranges > 16) throw new Error('视频头过大')
             const last = Math.min(pos + 65535, plan.size - 1)
-            const part = await fetch(url, { ...options, headers: { Range: 'bytes=' + pos + '-' + last } })
+            const part = await fetchFn(url, { ...options, headers: { Range: 'bytes=' + pos + '-' + last } })
             if (part.status !== 206 || Number(part.headers.get('content-length')) > 65536) {
               await part.body?.cancel()
               throw new Error('无法读取文件尾部的音视频信息')
@@ -159,11 +157,13 @@ export async function openMp4(plan: Direct, signal: AbortSignal, report: (bytes:
         }
       })
     } catch (e) {
+      if (e instanceof RelayError) relayError = e
       const timeout = controller.signal.aborted
       release()
       signal.throwIfAborted()
       if (e instanceof Error && !(e instanceof TypeError)) error = timeout ? '视频源响应超时' : e.message
     }
   }
+  if (relayError) throw relayError
   throw new Error(error + '，请重试或使用 Windows 本机版')
 }

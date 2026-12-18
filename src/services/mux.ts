@@ -2,10 +2,10 @@ import {
   AppendOnlyStreamTarget, BlobSource, EncodedAudioPacketSource, EncodedPacketSink,
   EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, UrlSource,
 } from 'mediabunny'
-import { isMediaUrl } from './mp4Stream'
+import { mediaAttempts, RelayError } from './mediaSource'
 
 export type MuxPlan =
-  | { mode: 'mux'; video: string[]; audio: string[]; duration: number; qn: number; fileName: string; alternativeQn?: number }
+  | { mode: 'mux'; relayToken?: string; video: string[]; audio: string[]; duration: number; qn: number; fileName: string; alternativeQn?: number }
   | { mode: 'files'; files: [File, File]; fileName: string; qn: 0 }
 
 type Finish = (state: 'done' | 'error' | 'cancelled', message?: string, bytes?: number) => void
@@ -13,7 +13,7 @@ const MiB = 1024 * 1024
 
 // 两条轨道都能读到首包才开始保存。此后按时间交错复制压缩包，避免整部视频常驻内存。
 export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes: number) => void,
-  end: Finish, maxBytes = Infinity) {
+  end: Finish, maxBytes = Infinity, notifyRelay?: () => void) {
   signal.throwIfAborted()
   const inputs = new Set<Input>()
   const release = (input: Input) => {
@@ -39,15 +39,17 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
 
   async function prepare(kind: 'video' | 'audio') {
     const label = kind === 'video' ? '视频' : '音频'
-    const sources = plan.mode === 'files' ? [plan.files[kind === 'video' ? 0 : 1]] : plan[kind].slice(0, 4)
-    for (const src of sources) {
+    const sources = plan.mode === 'files'
+      ? [{ url: plan.files[kind === 'video' ? 0 : 1], fetchFn: undefined, relayed: false }]
+      : mediaAttempts(plan[kind].slice(0, 4), kind, plan.relayToken, notifyRelay)
+    let relayError: RelayError | undefined
+    for (const { url: src, fetchFn, relayed } of sources) {
       signal.throwIfAborted()
       if (stopped) break
-      if (typeof src === 'string' && !isMediaUrl(src)) continue
       const options = { maxCacheSize: 8 * MiB, handleUnhandledError: () => {} }
       const source = typeof src === 'string'
         ? new UrlSource(src, {
-          ...options, parallelism: 1, getRetryDelay: () => null,
+          ...options, parallelism: 1, getRetryDelay: () => null, fetchFn,
           requestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' },
         })
         : new BlobSource(src, options)
@@ -63,11 +65,13 @@ export async function openMux(plan: MuxPlan, signal: AbortSignal, report: (bytes
         if (!config || !first || !first.data.byteLength) throw new Error()
         const rotation = track.isVideoTrack() ? await track.getRotation() : 0
         return { packets: sink.packets(first), config, rotation }
-      } catch {
+      } catch (error) {
+        if (relayed && error instanceof RelayError) relayError = error
         release(input)
       } finally { clearTimeout(timer) }
     }
     signal.throwIfAborted()
+    if (relayError) throw relayError
     if (plan.mode === 'files') throw new Error('请检查' + label + '文件，需包含可读取的 ' + (kind === 'video' ? 'H.264 视频轨' : 'AAC 音轨'))
     throw new Error('网页无法读取' + label + '轨，可能是视频源限制或网络异常。可换直连画质或使用 Windows 本机版')
   }

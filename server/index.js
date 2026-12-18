@@ -90,14 +90,14 @@ app.use('/vendor/player', express.static(path.dirname(require.resolve('aplayer/d
 app.use('/vendor', (req, res) => res.sendStatus(404))
 app.use(accessLogger(loginSessions))
 
-// 网站部署只提供解析，不对访问者开放媒体中转、转码或文件缓存。
+// 网站只允许带短期凭证的 403 回退，旧下载、转码和文件缓存接口仅限 Windows 本机。
 const { desktopRequest } = require('./services/browserDownload')
 app.use([
   '/api/bilibili/download', '/api/bilibili/download-task', '/api/bilibili/stream',
   '/api/download', '/api/download-file', '/api/ytdlp/download'
 ], (req, res, next) => {
   if (desktopRequest(req)) return next()
-  res.status(403).json({ success: false, error: '网站不提供音视频中转，请使用浏览器直连下载' })
+  res.status(403).json({ success: false, error: '此接口仅限 Windows 本机版，请使用网页下载按钮' })
 })
 
 // ==================== 路由注册 ====================

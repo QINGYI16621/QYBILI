@@ -36,6 +36,7 @@
               <div v-for="task in downloadStore.taskList" :key="task.id" :class="['dm-task', `dm-task--${task.status}`]">
                 <div class="dm-task__name">
                   {{ task.filename }}
+                  <span v-if="task.relayed" class="dm-qn">流式中转</span>
                   <span v-if="task.qn" class="dm-qn">{{ qualityLabel(task.qn) }}</span>
                 </div>
                 <div class="dm-task__info">

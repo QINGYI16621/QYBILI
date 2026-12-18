@@ -7,7 +7,7 @@ type BrowserPlan = Direct | MuxPlan
 type Plan = Direct | Extract<MuxPlan, { mode: 'mux' }> | { mode: 'native' } | { mode: 'alternative'; qn: number }
 
 export async function requestDownload(url: string, qn: number, format: string, nameFormat: string, signal?: AbortSignal, separate = false): Promise<Plan> {
-  const result = await api.post('/api/bilibili/local-download', { url, qn, format, nameFormat, browserMux: separate ? 'only' : true }, { signal })
+  const result = await api.post('/api/bilibili/local-download', { url, qn, format, nameFormat, relay: true, browserMux: separate ? 'only' : true }, { signal })
   return result.data.data
 }
 
@@ -39,7 +39,7 @@ async function activeWorker() {
 }
 
 // 返回 false 只表示浏览器尚未接手。已发起的下载失败或被取消时禁止自动重复保存。
-export async function saveInBrowser(plan: BrowserPlan, signal: AbortSignal, started: () => void): Promise<number | false> {
+export async function saveInBrowser(plan: BrowserPlan, signal: AbortSignal, started: () => void, notifyRelay?: () => void): Promise<number | false> {
   if (!globalThis.isSecureContext || !globalThis.navigator?.serviceWorker) return false
   const active = await activeWorker().catch(() => null)
   signal.throwIfAborted()
@@ -80,6 +80,9 @@ export async function saveInBrowser(plan: BrowserPlan, signal: AbortSignal, star
           claimed = true
           clearTimeout(timer)
           break
+        case 'relay':
+          notifyRelay?.()
+          break
         case 'streaming':
           started()
           break
@@ -105,9 +108,9 @@ export async function saveInBrowser(plan: BrowserPlan, signal: AbortSignal, star
   })
 }
 
-export async function receiveMp4(plan: BrowserPlan, signal: AbortSignal, report: (bytes: number) => void): Promise<Blob> {
+export async function receiveMp4(plan: BrowserPlan, signal: AbortSignal, report: (bytes: number) => void, notifyRelay?: () => void): Promise<Blob> {
   const stream = plan.mode === 'direct'
-    ? await openMp4(plan, signal, report, () => {})
-    : await (await import('./mux')).openMux(plan, signal, report, () => {}, 256 * 1024 * 1024)
+    ? await openMp4(plan, signal, report, () => {}, notifyRelay)
+    : await (await import('./mux')).openMux(plan, signal, report, () => {}, 256 * 1024 * 1024, notifyRelay)
   return new Response(stream, { headers: { 'Content-Type': 'video/mp4' } }).blob()
 }

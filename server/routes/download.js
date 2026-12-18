@@ -7,6 +7,7 @@ const fs = require('fs')
 const { randomUUID } = require('node:crypto')
 const multiPlatformService = require('../services/multiPlatformService')
 const { browserDownload, desktopRequest } = require('../services/browserDownload')
+const { fromEnvironment } = require('../services/mediaRelay')
 const { canonical } = require('../helpers/videoInput')
 const { getSessionCookies } = require('../helpers/bilibili')
 const bilibiliService = require('../services/bilibiliService')
@@ -15,6 +16,8 @@ const ytdlpService = require('../services/ytdlpService')
 module.exports = function createDownloadRoutes({ loginSessions, downloadProgress }) {
   const router = express.Router()
   const files = new Map()
+  const relay = fromEnvironment(process.env)
+  if (relay) router.post('/media-relay', relay.serve)
   router.use(['/bilibili/download-task', '/bilibili/download'], (req, res, next) => {
     try {
       const { url, qn = 80, format = 'mp4' } = (req.method === 'GET' ? req.query : req.body) || {}
@@ -34,7 +37,8 @@ module.exports = function createDownloadRoutes({ loginSessions, downloadProgress
     res.set('Cache-Control', 'private, no-store')
     const desktop = desktopRequest(req)
     try {
-      const data = await browserDownload(req.body || {}, getSessionCookies(req, loginSessions), desktop)
+      const data = await browserDownload(req.body || {}, getSessionCookies(req, loginSessions), desktop,
+        relay && req.body?.relay === true ? (plan, page) => relay.issue(req, plan, page) : undefined)
       res.json({ success: true, data })
     } catch (error) {
       const badInput = error.status === 400

@@ -1,0 +1,53 @@
+export function isMediaUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      /(^|\.)(bilivideo\.com|bilivideo\.cn|akamaized\.net)$/.test(url.hostname)
+  } catch { return false }
+}
+
+export class RelayError extends Error {
+  constructor(status: number) {
+    super(status === 509 ? '本月中转额度已用完或不足，仍可使用直连画质'
+      : status === 429 ? '中转任务已满，请稍后重试或换直连画质'
+      : status === 403 ? '中转凭证无效或已过期，请重新获取'
+      : '视频源中转失败，请稍后重试或换直连画质')
+  }
+}
+
+// 先用尽直连备选。仅可读的 HTTP 403 触发回退，取消、超时、CORS 错误均不触发。
+// 中转请求只带凭证、轨道及序号，浏览器无法指定服务端的目标 URL。
+export function* mediaAttempts(urls: string[], track: 'file' | 'video' | 'audio',
+  token: string | undefined, notify?: () => void) {
+  const denied = new Set<number>()
+  for (const [index, url] of urls.entries()) {
+    if (!isMediaUrl(url)) continue
+    const fetchFn: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init)
+      if (response.status === 403) denied.add(index)
+      return response
+    }
+    yield { url, fetchFn, relayed: false }
+  }
+  if (!token || !denied.size) return
+  notify?.()
+  for (const index of denied) {
+    const fetchFn: typeof fetch = async (_input, init) => {
+      const range = new Headers(init?.headers).get('range')
+      const response = await fetch('/api/media-relay', {
+        method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+        cache: 'no-store', signal: init?.signal,
+        headers: {
+          'X-QY-Relay': token, 'X-QY-Track': track, 'X-QY-Source': String(index), 'X-QY-Status': '403',
+          ...(range ? { Range: range } : {}),
+        },
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new RelayError(response.status)
+      }
+      return response
+    }
+    yield { url: urls[index]!, fetchFn, relayed: true }
+  }
+}

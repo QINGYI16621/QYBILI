@@ -29,6 +29,7 @@ export interface DownloadTask extends BrowserOptions {
   canMerge?: boolean
   canTryMux?: boolean
   canSaveBlob?: boolean
+  relayed?: boolean
   abort?: AbortController
   release?: () => void
   downloadUrl?: string
@@ -141,11 +142,15 @@ export const useDownloadStore = defineStore('download', {
             task.filename = plan.fileName
             // 小文件已在本机，直接生成可再次保存的 Blob，兼容限制子框架下载的浏览器。
             const smallFiles = plan.mode === 'files' && plan.files[0].size + plan.files[1].size <= 128 * 1024 * 1024
+            const notifyRelay = () => {
+              task.relayed = true
+              task.stage = '直连返回 403，正在尝试流式中转'
+            }
             const saved = smallFiles || task.compatible ? false : await saveInBrowser(plan, signal, () => {
               task.canSaveBlob = plan.mode !== 'direct' || plan.size <= 256 * 1024 * 1024
               task.inBrowser = true
               task.stage = plan.mode === 'direct' ? '浏览器正在接收，请在下载记录中查看进度' : '正在浏览器中合并，请在下载记录中查看进度'
-            })
+            }, notifyRelay)
             if (signal.aborted) return
             if (saved) {
               task.status = 'completed'
@@ -164,9 +169,9 @@ export const useDownloadStore = defineStore('download', {
                 task.stage = '浏览器合并中 · ' + this.formatSize(bytes)
                 return
               }
-              task.stage = bytes === plan.size ? '检查音视频轨' : '浏览器直连 · ' + this.formatSize(bytes) + ' / ' + this.formatSize(plan.size)
+              task.stage = bytes === plan.size ? '检查音视频轨' : (task.relayed ? '流式中转 · ' : '浏览器直连 · ') + this.formatSize(bytes) + ' / ' + this.formatSize(plan.size)
               task.percent = Math.min(99, Math.round(bytes * 100 / plan.size))
-            })
+            }, notifyRelay)
             if (signal.aborted) return
             const href = URL.createObjectURL(blob)
             const release = () => {

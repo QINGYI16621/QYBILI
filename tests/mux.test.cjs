@@ -70,6 +70,33 @@ test('网页读取跨域分轨，主地址 403 时用备用地址，跳过非 CD
   await assert.rejects(new Response(short).arrayBuffer(), /时长/)
 })
 
+test('仅被拒绝的轨道使用流式中转，音频保持直连，超额时反馈用户', options, async t => {
+  const relays = []
+  let exceeded = false
+  t.mock.method(global, 'fetch', async (input, init) => {
+    const relay = input === '/api/media-relay'
+    const headers = new Headers(init.headers)
+    if (!relay && String(input) !== url + 'a') return new Response(null, { status: 403 })
+    if (relay) {
+      assert.equal(headers.get('X-QY-Relay'), 'temporary')
+      assert.equal(headers.get('X-QY-Status'), '403')
+      relays.push(headers.get('X-QY-Track'))
+      if (exceeded) return new Response(null, { status: 509 })
+    }
+    const file = relay ? video : audio
+    const start = Number(headers.get('Range').split('=')[1].split('-')[0])
+    return new Response(file.slice(start), { status: 206, headers: {
+      'Content-Length': String(file.size - start), 'Content-Range': 'bytes ' + start + '-' + (file.size - 1) + '/' + file.size,
+    } })
+  })
+  const start = () => openMux({ ...plan, relayToken: 'temporary' }, signal(), noop, noop)
+  const result = await new Response(await start()).arrayBuffer()
+  assert.ok(result.byteLength > video.size)
+  assert.deepEqual(new Set(relays), new Set(['video']))
+  exceeded = true
+  await assert.rejects(start(), /额度/)
+})
+
 test('拿不到分轨、音频文件选错和取消均不生成成功记录', options, async t => {
   const done = []
   const finish = state => done.push(state)
